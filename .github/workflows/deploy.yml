@@ -71,6 +71,12 @@ jobs:
       - name: Build WASM and asset manifest
         run: ./scripts/build.sh
 
+      - name: Stamp cache-busting build version
+        run: |
+          VER="${GITHUB_SHA::8}"
+          sed -i -E "s/\?v=[a-zA-Z0-9._-]+/?v=${VER}/g" web/index.html web/main.js
+          echo "Stamped web assets with ?v=${VER}"
+
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
 

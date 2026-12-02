@@ -1,21 +1,24 @@
-import { HitFxManager } from "./fx.js";
-import { AssetResolver, CanvasRenderer, SpriteSheet } from "./renderer.js";
+import { HitFxManager } from "./fx.js?v=3";
+import { AssetResolver, CanvasRenderer, SpriteSheet } from "./renderer.js?v=3";
 
-const WASM_URL = "./pkg/rust_2d_game_core.wasm";
-const CONFIG_URL = "./data/config.json";
+const BUILD_VER = new URL(import.meta.url).searchParams.get("v") || "3";
+const WASM_URL = `./pkg/rust_2d_game_core.wasm?v=${encodeURIComponent(BUILD_VER)}`;
+const CONFIG_URL = `./data/config.json?v=${encodeURIComponent(BUILD_VER)}`;
 const HERO_META_PATH = "hero.json";
 const MONSTER_META_PATH = "monster.json";
 
 async function loadWasm(url) {
   if (WebAssembly.instantiateStreaming) {
     try {
-      const { instance } = await WebAssembly.instantiateStreaming(fetch(url));
+      const { instance } = await WebAssembly.instantiateStreaming(
+        fetch(url, { cache: "no-cache" })
+      );
       return instance.exports;
     } catch {
       // Fallback if server doesn't serve application/wasm MIME type
     }
   }
-  const resp = await fetch(url);
+  const resp = await fetch(url, { cache: "no-cache" });
   if (!resp.ok) {
     throw new Error(`WASM load failed (${resp.status}). Run ./scripts/build.sh first.`);
   }
