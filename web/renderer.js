@@ -149,7 +149,18 @@ export class CanvasRenderer {
       }
 
       const col = frameIdx % sheet.frameCount;
-      const row = animId < sheet.rowCount ? animId : 1;
+      let row = animId;
+      if (row >= sheet.rowCount) {
+        if (row === 5 || row === 6) {
+          row = 1; // walk_up / walk_down -> walk
+        } else if (row >= 7 && row <= 9) {
+          row = row - 5; // attack1..3_side -> attack1..3
+        } else if (row >= 10 && row <= 12) {
+          row = row - 8; // attack1..3_up -> attack1..3
+        } else {
+          row = 0;
+        }
+      }
       const sx = col * sheet.cellWidth;
       const sy = row * sheet.cellHeight;
       const dw = sheet.drawWidth;

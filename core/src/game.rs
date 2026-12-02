@@ -3,7 +3,9 @@
 //! Absolute rule: Never handle images, PNGs, or pixels here.
 //! Only manage simulation state and numeric IDs (`sprite_id`, `anim_id`, `frame_idx`).
 
-use crate::combat::{combo_spec, resolve_melee_hits, start_attack, ComboTracker, HitFxEvent};
+use crate::combat::{
+    attack_anim_for, combo_spec, resolve_melee_hits, start_attack, ComboTracker, HitFxEvent,
+};
 
 pub const RENDER_RECORD_STRIDE: usize = 8;
 
@@ -18,6 +20,12 @@ pub const ANIM_ATTACK_2: u32 = 3;
 pub const ANIM_ATTACK_3: u32 = 4;
 pub const ANIM_WALK_UP: u32 = 5;
 pub const ANIM_WALK_DOWN: u32 = 6;
+pub const ANIM_ATTACK_1_SIDE: u32 = 7;
+pub const ANIM_ATTACK_2_SIDE: u32 = 8;
+pub const ANIM_ATTACK_3_SIDE: u32 = 9;
+pub const ANIM_ATTACK_1_UP: u32 = 10;
+pub const ANIM_ATTACK_2_UP: u32 = 11;
+pub const ANIM_ATTACK_3_UP: u32 = 12;
 
 // Monster animation rows
 pub const ANIM_HURT: u32 = 1;
@@ -27,6 +35,13 @@ pub const ANIM_DEAD: u32 = 2;
 pub enum EntityKind {
     Hero,
     Monster,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Facing {
+    Side,
+    Up,
+    Down,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -78,6 +93,7 @@ pub struct Entity {
     pub knockback_vx: f32,
     pub knockback_vy: f32,
     pub flip_x: bool,
+    pub facing: Facing,
     pub hp: f32,
     pub max_hp: f32,
     pub attack_timer: f32,
@@ -107,6 +123,7 @@ impl Entity {
             knockback_vx: 0.0,
             knockback_vy: 0.0,
             flip_x: false,
+            facing: Facing::Side,
             hp: 100.0,
             max_hp: 100.0,
             attack_timer: 0.0,
@@ -136,6 +153,7 @@ impl Entity {
             knockback_vx: 0.0,
             knockback_vy: 0.0,
             flip_x: true,
+            facing: Facing::Side,
             hp: 100.0,
             max_hp: 100.0,
             attack_timer: 0.0,
@@ -204,11 +222,16 @@ impl GameState {
         entity.vx = dx * self.config.player_speed * move_scale;
         entity.vy = dy * self.config.player_speed * move_scale;
 
-        if entity.attack_timer <= 0.0 {
-            if dx < -0.01 {
-                entity.flip_x = true;
-            } else if dx > 0.01 {
-                entity.flip_x = false;
+        if entity.attack_timer <= 0.0 && (dx.abs() > 0.01 || dy.abs() > 0.01) {
+            if dy.abs() > dx.abs() {
+                entity.facing = if dy < 0.0 { Facing::Up } else { Facing::Down };
+            } else {
+                entity.facing = Facing::Side;
+                if dx < -0.01 {
+                    entity.flip_x = true;
+                } else if dx > 0.01 {
+                    entity.flip_x = false;
+                }
             }
         }
 
@@ -284,7 +307,7 @@ impl GameState {
 
         if entity.attack_timer > 0.0 {
             let spec = combo_spec(entity.combo_step);
-            entity.set_anim(spec.anim_id);
+            entity.set_anim(attack_anim_for(entity.combo_step, entity.facing));
             let progress = (entity.attack_elapsed / spec.duration).clamp(0.0, 0.999);
             entity.frame_idx = (progress * config.attack_frames as f32) as u32;
             return;
@@ -382,10 +405,10 @@ mod tests {
     fn hero_chains_three_hit_combo() {
         let mut state = GameState::new(GameConfig::default());
 
-        // 1st hit
+        // 1st hit (default Side facing)
         state.apply_input(1, PlayerInput { attack: true, ..Default::default() });
         state.tick(0.05);
-        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_1);
+        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_1_SIDE);
         assert_eq!(state.entities[0].combo_step, 1);
 
         // Buffer 2nd hit while 1st hit finishes
@@ -393,7 +416,7 @@ mod tests {
         for _ in 0..4 {
             state.tick(0.08);
         }
-        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_2);
+        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_2_SIDE);
         assert_eq!(state.entities[0].combo_step, 2);
 
         // Buffer 3rd hit
@@ -401,8 +424,26 @@ mod tests {
         for _ in 0..4 {
             state.tick(0.08);
         }
-        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_3);
+        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_3_SIDE);
         assert_eq!(state.entities[0].combo_step, 3);
+    }
+
+    #[test]
+    fn hero_uses_up_and_down_attack_animations() {
+        let mut state = GameState::new(GameConfig::default());
+
+        // Face up and attack
+        state.apply_input(1, PlayerInput { move_y: -1.0, attack: true, ..Default::default() });
+        state.tick(0.05);
+        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_1_UP);
+
+        // Wait for attack to finish, then face down and attack
+        for _ in 0..10 {
+            state.tick(0.08);
+        }
+        state.apply_input(1, PlayerInput { move_y: 1.0, attack: true, ..Default::default() });
+        state.tick(0.05);
+        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_1);
     }
 
     #[test]

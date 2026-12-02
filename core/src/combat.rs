@@ -2,7 +2,9 @@
 //! Headless only: no pixels, images, or rendering code.
 
 use crate::game::{
-    Entity, EntityKind, ANIM_ATTACK_1, ANIM_ATTACK_2, ANIM_ATTACK_3, ANIM_HURT,
+    Entity, EntityKind, Facing, ANIM_ATTACK_1, ANIM_ATTACK_1_SIDE, ANIM_ATTACK_1_UP,
+    ANIM_ATTACK_2, ANIM_ATTACK_2_SIDE, ANIM_ATTACK_2_UP, ANIM_ATTACK_3, ANIM_ATTACK_3_SIDE,
+    ANIM_ATTACK_3_UP, ANIM_HURT,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -130,6 +132,20 @@ pub fn combo_spec(step: u32) -> ComboSpec {
 pub const COMBO_RESET_WINDOW: f32 = 0.55;
 pub const MONSTER_RESPAWN_DELAY: f32 = 1.2;
 
+pub fn attack_anim_for(combo_step: u32, facing: Facing) -> u32 {
+    match (facing, combo_step) {
+        (Facing::Side, 1) => ANIM_ATTACK_1_SIDE,
+        (Facing::Side, 2) => ANIM_ATTACK_2_SIDE,
+        (Facing::Side, _) => ANIM_ATTACK_3_SIDE,
+        (Facing::Up, 1) => ANIM_ATTACK_1_UP,
+        (Facing::Up, 2) => ANIM_ATTACK_2_UP,
+        (Facing::Up, _) => ANIM_ATTACK_3_UP,
+        (Facing::Down, 1) => ANIM_ATTACK_1,
+        (Facing::Down, 2) => ANIM_ATTACK_2,
+        (Facing::Down, _) => ANIM_ATTACK_3,
+    }
+}
+
 pub fn start_attack(attacker: &mut Entity) {
     let next_step = if attacker.combo_step == 0 || attacker.combo_step >= 3 {
         1
@@ -143,11 +159,21 @@ pub fn start_attack(attacker: &mut Entity) {
     attacker.attack_has_hit = false;
     attacker.combo_window_timer = COMBO_RESET_WINDOW;
     attacker.queued_attack = false;
-    attacker.set_anim(spec.anim_id);
+    attacker.set_anim(attack_anim_for(next_step, attacker.facing));
 
-    // Slight forward lunge for snappy melee feel
-    let dir = if attacker.flip_x { -1.0 } else { 1.0 };
-    attacker.knockback_vx = dir * spec.lunge_speed;
+    // Slight forward lunge along facing direction for snappy melee feel
+    match attacker.facing {
+        Facing::Side => {
+            let dir = if attacker.flip_x { -1.0 } else { 1.0 };
+            attacker.knockback_vx = dir * spec.lunge_speed;
+        }
+        Facing::Up => {
+            attacker.knockback_vy = -spec.lunge_speed;
+        }
+        Facing::Down => {
+            attacker.knockback_vy = spec.lunge_speed;
+        }
+    }
 }
 
 /// Checks whether an active hero attack lands on any living monster.
@@ -170,13 +196,19 @@ pub fn resolve_melee_hits(
 
     let hero_x = hero.x;
     let hero_y = hero.y;
-    let facing = if hero.flip_x { -1.0 } else { 1.0 };
+    let hero_facing = hero.facing;
+    let side_dir = if hero.flip_x { -1.0 } else { 1.0 };
     let combo_step = hero.combo_step;
 
     let mut landed = false;
     let mut final_damage = spec.damage;
-    let mut impact_x = hero_x + facing * 32.0;
-    let mut impact_y = hero_y;
+    let mut impact_x = hero_x + if hero_facing == Facing::Side { side_dir * 32.0 } else { 0.0 };
+    let mut impact_y = hero_y
+        + match hero_facing {
+            Facing::Up => -32.0,
+            Facing::Down => 32.0,
+            Facing::Side => 0.0,
+        };
 
     for (idx, target) in entities.iter_mut().enumerate() {
         if idx == hero_idx || target.kind != EntityKind::Monster || target.hp <= 0.0 {
@@ -184,24 +216,51 @@ pub fn resolve_melee_hits(
         }
 
         let dx = target.x - hero_x;
-        let dy = (target.y - hero_y).abs();
-        let in_front = dx * facing >= -12.0 && dx * facing <= spec.range_x;
-        if in_front && dy <= spec.range_y {
+        let dy = target.y - hero_y;
+        let in_range = match hero_facing {
+            Facing::Side => {
+                dx * side_dir >= -12.0 && dx * side_dir <= spec.range_x && dy.abs() <= spec.range_y
+            }
+            Facing::Up => {
+                -dy >= -12.0 && -dy <= spec.range_x && dx.abs() <= spec.range_y
+            }
+            Facing::Down => {
+                dy >= -12.0 && dy <= spec.range_x && dx.abs() <= spec.range_y
+            }
+        };
+
+        if in_range {
             let mult = combo.register_hit(combo_step >= 3);
             let dmg = (spec.damage * mult).round();
             final_damage = dmg;
             target.hp = (target.hp - dmg).max(0.0);
             target.hit_flash_timer = 0.16;
             target.hurt_timer = if combo_step == 3 { 0.32 } else { 0.20 };
-            target.knockback_vx = facing * spec.knockback;
-            target.knockback_vy = (target.y - hero_y).clamp(-1.0, 1.0) * 45.0;
+            match hero_facing {
+                Facing::Side => {
+                    target.knockback_vx = side_dir * spec.knockback;
+                    target.knockback_vy = dy.clamp(-1.0, 1.0) * 45.0;
+                    impact_x = (hero_x + target.x) * 0.5 + side_dir * 8.0;
+                    impact_y = target.y - 6.0;
+                }
+                Facing::Up => {
+                    target.knockback_vx = dx.clamp(-1.0, 1.0) * 45.0;
+                    target.knockback_vy = -spec.knockback;
+                    impact_x = target.x;
+                    impact_y = (hero_y + target.y) * 0.5 - 8.0;
+                }
+                Facing::Down => {
+                    target.knockback_vx = dx.clamp(-1.0, 1.0) * 45.0;
+                    target.knockback_vy = spec.knockback;
+                    impact_x = target.x;
+                    impact_y = (hero_y + target.y) * 0.5 + 8.0;
+                }
+            }
             if target.hp <= 0.0 {
                 target.respawn_timer = MONSTER_RESPAWN_DELAY;
             } else {
                 target.set_anim(ANIM_HURT);
             }
-            impact_x = (hero_x + target.x) * 0.5 + facing * 8.0;
-            impact_y = target.y - 6.0;
             landed = true;
         }
     }
