@@ -304,6 +304,8 @@ impl GameState {
             return;
         }
 
+        crate::ai::update_monster_ai(&mut self.entities);
+
         let margin = 24.0;
         let max_x = (self.config.world_width - margin).max(margin);
         let max_y = (self.config.world_height - margin).max(margin);

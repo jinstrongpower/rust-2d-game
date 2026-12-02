@@ -3,6 +3,7 @@
 //! JS reads the linear memory directly without per-frame JSON serialization:
 //! `new Float32Array(wasm.exports.memory.buffer, ptr, len)`
 
+pub mod ai;
 pub mod combat;
 pub mod dummy_server;
 pub mod game;
