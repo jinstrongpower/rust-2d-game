@@ -1,0 +1,13 @@
+{
+  "world": {
+    "width": 640,
+    "height": 360
+  },
+  "player": {
+    "speed": 140
+  },
+  "network": {
+    "mode": "local_dummy",
+    "simulatedLatencyMs": 0
+  }
+}
