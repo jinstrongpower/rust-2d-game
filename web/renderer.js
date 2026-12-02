@@ -68,16 +68,27 @@ export class SpriteSheet {
   }
 }
 
+const FLAG_DOWNED = 1;
+const FLAG_FLASHLIGHT_ON = 4;
+const FLAG_FROZEN_BY_LIGHT = 8;
+const FLAG_CARRYING_LOOT = 16;
+const FLAG_PING_ACTIVE = 32;
+
 export class CanvasRenderer {
-  constructor(canvas, worldWidth, worldHeight) {
+  constructor(canvas, worldWidth, worldHeight, lightingLayer = null) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: false });
     this.worldWidth = worldWidth;
     this.worldHeight = worldHeight;
     this.sheets = new Map();
+    this.lightingLayer = lightingLayer;
 
     this.resize();
     window.addEventListener("resize", () => this.resize());
+  }
+
+  setLightingLayer(layer) {
+    this.lightingLayer = layer;
   }
 
   registerSheet(spriteId, sheet) {
@@ -98,25 +109,10 @@ export class CanvasRenderer {
     this.ctx.imageSmoothingEnabled = false;
   }
 
-  render(renderBuffer, stride, cameraShake = 0, fx = null, combo = null) {
-    const ctx = this.ctx;
-    const scaleX = this.canvas.width / this.worldWidth;
-    const scaleY = this.canvas.height / this.worldHeight;
-
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    ctx.scale(scaleX, scaleY);
-
-    if (cameraShake > 0.01) {
-      const ox = (Math.random() - 0.5) * 2 * cameraShake;
-      const oy = (Math.random() - 0.5) * 2 * cameraShake;
-      ctx.translate(ox, oy);
-    }
-
-    // Background grid
-    ctx.fillStyle = "#1e293b";
+  _drawFloor(ctx) {
+    ctx.fillStyle = "#0b111c";
     ctx.fillRect(-16, -16, this.worldWidth + 32, this.worldHeight + 32);
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
     ctx.lineWidth = 1;
     for (let gx = 0; gx <= this.worldWidth; gx += 32) {
       ctx.beginPath();
@@ -130,9 +126,208 @@ export class CanvasRenderer {
       ctx.lineTo(this.worldWidth, gy);
       ctx.stroke();
     }
+  }
+
+  _drawExtractionZone(ctx, hud, timeSec) {
+    if (!hud || hud.length < 9 || hud[8] <= 0) return;
+    const zx = hud[6];
+    const zy = hud[7];
+    const zr = hud[8];
+    const quotaMet = hud[2] >= hud[3] && hud[3] > 0;
+    const pulse = 0.94 + 0.06 * Math.sin(timeSec * 3.5);
+    const stroke = quotaMet ? "#22c55e" : "#f59e0b";
+    const fill = quotaMet ? "rgba(34, 197, 94, 0.14)" : "rgba(245, 158, 11, 0.11)";
+
+    ctx.save();
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(zx, zy, zr * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 5]);
+    ctx.lineDashOffset = -timeSec * 18;
+    ctx.beginPath();
+    ctx.arc(zx, zy, zr, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = quotaMet ? "rgba(74, 222, 128, 0.45)" : "rgba(251, 191, 36, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(zx, zy, zr * 0.55 * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = quotaMet ? "#86efac" : "#fde68a";
+    ctx.font = "800 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(quotaMet ? "EXTRACT READY" : "EXTRACT ZONE", zx, zy - zr - 5);
+    ctx.restore();
+  }
+
+  _drawNoiseWaves(ctx, noise, noiseStride) {
+    if (!noise || noiseStride < 4) return;
+    ctx.save();
+    for (let i = 0; i + noiseStride <= noise.length; i += noiseStride) {
+      const x = noise[i];
+      const y = noise[i + 1];
+      const r = noise[i + 2];
+      const alpha = noise[i + 3];
+      if (r <= 1 || alpha <= 0.02) continue;
+
+      ctx.globalAlpha = Math.min(0.7, alpha * 0.65);
+      ctx.strokeStyle = r > 120 ? "#fb7185" : "#94a3b8";
+      ctx.lineWidth = r > 120 ? 1.8 : 1.2;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  _drawLoot(ctx, loot, lootStride, timeSec) {
+    if (!loot || lootStride < 5) return;
+    ctx.save();
+    ctx.textAlign = "center";
+    for (let i = 0; i + lootStride <= loot.length; i += lootStride) {
+      const id = loot[i];
+      const x = loot[i + 1];
+      const y = loot[i + 2];
+      const value = Math.round(loot[i + 3]);
+      const state = loot[i + 4] | 0;
+      if (state !== 0 && state !== 3) continue; // 0=ground, 3=thrown
+
+      const isThrown = state === 3;
+      const bob = isThrown ? -4 : Math.sin(timeSec * 4 + id) * 1.6;
+      const rx = Math.round(x);
+      const ry = Math.round(y + bob);
+
+      // Glow halo
+      ctx.fillStyle = isThrown ? "rgba(251, 146, 60, 0.35)" : "rgba(250, 204, 21, 0.24)";
+      ctx.beginPath();
+      ctx.arc(rx, ry, isThrown ? 10 : 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Scrap crate / relic diamond
+      ctx.fillStyle = isThrown ? "#fb923c" : "#facc15";
+      ctx.strokeStyle = "#fef9c3";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry - 5);
+      ctx.lineTo(rx + 5, ry);
+      ctx.lineTo(rx, ry + 5);
+      ctx.lineTo(rx - 5, ry);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#fef08a";
+      ctx.font = "700 8px system-ui, sans-serif";
+      ctx.fillText(`$${value}`, rx, ry - 8);
+    }
+    ctx.restore();
+  }
+
+  _drawPostLightOverlays(ctx, renderBuffer, stride, hud, pings, timeSec) {
+    // Crisp SOS indicator for downed hero/allies visible through darkness
+    if (renderBuffer && stride >= 10) {
+      const blink = 0.55 + 0.45 * Math.sin(timeSec * 8);
+      ctx.save();
+      ctx.textAlign = "center";
+      for (let i = 0; i + stride <= renderBuffer.length; i += stride) {
+        const spriteId = renderBuffer[i] | 0;
+        if (spriteId !== 0 && spriteId !== 3) continue;
+        const flags = renderBuffer[i + 9] | 0;
+        if ((flags & FLAG_DOWNED) === 0) continue;
+
+        const x = Math.round(renderBuffer[i + 3]);
+        const y = Math.round(renderBuffer[i + 4]);
+        ctx.globalAlpha = blink;
+        ctx.strokeStyle = "#ef4444";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, 16 + Math.sin(timeSec * 6) * 2, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = "#fecaca";
+        ctx.font = "900 9px system-ui, sans-serif";
+        ctx.fillText("DOWNED [E]", x, y - 20);
+      }
+      ctx.restore();
+    }
+
+    // Subtle extraction beacon indicator above darkness
+    if (hud && hud.length >= 9 && hud[8] > 0) {
+      const quotaMet = hud[2] >= hud[3] && hud[3] > 0;
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = quotaMet ? "#4ade80" : "#fbbf24";
+      ctx.font = "800 9px system-ui, sans-serif";
+      ctx.fillText(
+        quotaMet ? "▲ EXTRACT NOW" : "◆ DROP ZONE",
+        Math.round(hud[6]),
+        Math.round(hud[7] - hud[8] - 5)
+      );
+      ctx.restore();
+    }
+
+    // Quick Ping floating callouts
+    if (pings && pings.length > 0) {
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const p of pings) {
+        const ratio = Math.max(0, p.life / p.maxLife);
+        const rise = (1 - ratio) * 14;
+        const px = Math.round(p.x);
+        const py = Math.round(p.y - 26 - rise);
+
+        ctx.globalAlpha = Math.min(1, ratio * 2);
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 10 + (1 - ratio) * 22, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.font = "900 10px system-ui, sans-serif";
+        ctx.strokeStyle = "#020617";
+        ctx.lineWidth = 3;
+        ctx.strokeText(p.label, px, py);
+        ctx.fillStyle = p.color;
+        ctx.fillText(p.label, px, py);
+      }
+      ctx.restore();
+    }
+  }
+
+  render(renderBuffer, stride, cameraShake = 0, fx = null, combo = null, extras = null) {
+    const ctx = this.ctx;
+    const scaleX = this.canvas.width / this.worldWidth;
+    const scaleY = this.canvas.height / this.worldHeight;
+    const timeSec = extras && Number.isFinite(extras.timeSec) ? extras.timeSec : performance.now() * 0.001;
+    const hud = extras ? extras.hud : null;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.scale(scaleX, scaleY);
+
+    if (cameraShake > 0.01) {
+      const ox = (Math.random() - 0.5) * 2 * cameraShake;
+      const oy = (Math.random() - 0.5) * 2 * cameraShake;
+      ctx.translate(ox, oy);
+    }
+
+    this._drawFloor(ctx);
+    this._drawExtractionZone(ctx, hud, timeSec);
+    if (extras) {
+      this._drawNoiseWaves(ctx, extras.noise, extras.noiseStride || 4);
+      this._drawLoot(ctx, extras.loot, extras.lootStride || 5, timeSec);
+    }
 
     // Zero-copy entity rendering loop (Y-sorted by record offset)
-    // Record: [sprite_id, anim_id, frame_idx, x, y, flip_x, hit_flash, hp_ratio]
+    // Stride 10: [sprite_id, anim_id, frame_idx, x, y, flip_x, hit_flash, hp_ratio, aim_angle, flags]
     const offsets = [];
     for (let i = 0; i + stride <= renderBuffer.length; i += stride) {
       offsets.push(i);
@@ -148,23 +343,30 @@ export class CanvasRenderer {
       const flipX = renderBuffer[i + 5] >= 0.5;
       const hitFlash = stride >= 7 ? renderBuffer[i + 6] : 0;
       const hpRatio = stride >= 8 ? renderBuffer[i + 7] : 1;
-
-      const sheet = this.sheets.get(spriteId);
-      if (!sheet) {
-        continue;
-      }
+      const aimAngle = stride >= 9 ? renderBuffer[i + 8] : 0;
+      const flags = stride >= 10 ? (renderBuffer[i + 9] | 0) : 0;
 
       const isBoss = spriteId === 2;
+      const isAlly = spriteId === 3;
+      const isDowned = (flags & FLAG_DOWNED) !== 0;
+      const lightOn = (flags & FLAG_FLASHLIGHT_ON) !== 0;
+      const frozenByLight = (flags & FLAG_FROZEN_BY_LIGHT) !== 0;
+      const carryingLoot = (flags & FLAG_CARRYING_LOOT) !== 0;
+      const pingActive = (flags & FLAG_PING_ACTIVE) !== 0;
+
+      const sheet = this.sheets.get(spriteId) || (isAlly ? this.sheets.get(0) : null);
+      if (!sheet) continue;
+
       const scale = isBoss ? 1.55 : 1;
       const col = frameIdx % sheet.frameCount;
       let row = animId;
       if (row >= sheet.rowCount) {
         if (row === 5 || row === 6) {
-          row = 1; // walk_up / walk_down -> walk
+          row = 1;
         } else if (row >= 7 && row <= 9) {
-          row = row - 5; // attack1..3_side -> attack1..3
+          row = row - 5;
         } else if (row >= 10 && row <= 12) {
-          row = row - 8; // attack1..3_up -> attack1..3
+          row = row - 8;
         } else {
           row = 0;
         }
@@ -186,33 +388,62 @@ export class CanvasRenderer {
         ctx.restore();
       }
 
+      if (pingActive) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(x, y, 18 + Math.sin(timeSec * 10) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       ctx.save();
       ctx.translate(Math.round(x), Math.round(y));
-      if (flipX) {
+      if (isDowned) {
+        ctx.rotate(Math.PI * 0.5);
+        ctx.globalAlpha = 0.65;
+      } else if (flipX) {
         ctx.scale(-1, 1);
       }
       const filters = [];
-      if (isBoss) {
-        filters.push("hue-rotate(-35deg) saturate(1.45)");
-      }
-      if (hitFlash > 0.05) {
-        filters.push(`brightness(${1 + hitFlash * 3.5})`);
-      }
-      if (filters.length > 0) {
-        ctx.filter = filters.join(" ");
-      }
-      ctx.drawImage(
-        sheet.bitmap,
-        sx,
-        sy,
-        sheet.cellWidth,
-        sheet.cellHeight,
-        -dw * 0.5,
-        -dh * 0.5,
-        dw,
-        dh
-      );
+      if (isBoss) filters.push("hue-rotate(-35deg) saturate(1.45)");
+      if (isAlly) filters.push("hue-rotate(155deg) saturate(1.35)");
+      if (frozenByLight) filters.push("hue-rotate(180deg) brightness(1.35)");
+      if (hitFlash > 0.05) filters.push(`brightness(${1 + hitFlash * 3.5})`);
+      if (filters.length > 0) ctx.filter = filters.join(" ");
+
+      ctx.drawImage(sheet.bitmap, sx, sy, sheet.cellWidth, sheet.cellHeight, -dw * 0.5, -dh * 0.5, dw, dh);
       ctx.restore();
+
+      // Flashlight emitter dot
+      if (lightOn && !isDowned && (spriteId === 0 || isAlly)) {
+        const lx = x + Math.cos(aimAngle) * 10;
+        const ly = y + Math.sin(aimAngle) * 10;
+        ctx.fillStyle = isAlly ? "#67e8f9" : "#fef08a";
+        ctx.beginPath();
+        ctx.arc(lx, ly, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Carrying loot sack badge
+      if (carryingLoot && !isDowned) {
+        ctx.fillStyle = "#facc15";
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1;
+        ctx.fillRect(Math.round(x + 8), Math.round(y - 6), 6, 6);
+        ctx.strokeRect(Math.round(x + 8), Math.round(y - 6), 6, 6);
+      }
+
+      // Ally badge
+      if (isAlly) {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.fillStyle = isDowned ? "#f87171" : "#22d3ee";
+        ctx.font = "800 8px system-ui, sans-serif";
+        ctx.fillText(isDowned ? "ALLY SOS" : "ALLY", Math.round(x), Math.round(y - dh * 0.5 - 4));
+        ctx.restore();
+      }
 
       // Monster / Mid-Boss HP bar
       if (spriteId === 1 || isBoss) {
@@ -241,6 +472,21 @@ export class CanvasRenderer {
       }
     }
 
+    // Dynamic darkness & flashlight pass over world
+    if (this.lightingLayer) {
+      this.lightingLayer.render(
+        ctx,
+        this.worldWidth,
+        this.worldHeight,
+        renderBuffer,
+        stride,
+        hud,
+        timeSec
+      );
+    }
+
+    // Crisp post-darkness overlays (SOS, beacons, pings, combat FX & combo)
+    this._drawPostLightOverlays(ctx, renderBuffer, stride, hud, extras ? extras.pings : null, timeSec);
     if (fx) {
       fx.render(ctx, this.worldWidth, combo);
     }
@@ -248,3 +494,4 @@ export class CanvasRenderer {
     ctx.restore();
   }
 }
+

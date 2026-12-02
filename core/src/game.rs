@@ -1,210 +1,27 @@
-//! Headless 2D game state, movement, collision bounds, and gameplay animation timers.
+//! Headless 2D Horror Co-op Extraction `GameState` simulation & zero-copy buffers.
 //!
 //! Absolute rule: Never handle images, PNGs, or pixels here.
 //! Only manage simulation state and numeric IDs (`sprite_id`, `anim_id`, `frame_idx`).
 
-use crate::combat::{
-    attack_anim_for, combo_spec, resolve_melee_hits, start_attack, ComboTracker, HitFxEvent,
-};
+pub use crate::config::GameConfig;
+pub use crate::entity::*;
 
-pub const RENDER_RECORD_STRIDE: usize = 8;
+use crate::ai::{update_ally_ai, update_monster_ai, REVIVE_RANGE};
+use crate::combat::{resolve_melee_hits, start_attack, ComboTracker, HitFxEvent};
+use crate::extraction::{ExtractionState, ROUND_LOST, ROUND_PLAYING, ROUND_WON};
+use crate::noise::NoiseSystem;
 
-pub const SPRITE_HERO: u32 = 0;
-pub const SPRITE_MONSTER: u32 = 1;
-pub const SPRITE_MID_BOSS: u32 = 2;
-
-pub const MONSTER_COUNT: usize = 10;
-pub const MID_BOSS_COUNT: usize = 1;
-pub const MONSTER_BASE_HP: f32 = 100.0;
-pub const MID_BOSS_HP: f32 = MONSTER_BASE_HP * 10.0;
-
-// Hero animation rows
-pub const ANIM_IDLE: u32 = 0;
-pub const ANIM_WALK: u32 = 1;
-pub const ANIM_ATTACK_1: u32 = 2;
-pub const ANIM_ATTACK_2: u32 = 3;
-pub const ANIM_ATTACK_3: u32 = 4;
-pub const ANIM_WALK_UP: u32 = 5;
-pub const ANIM_WALK_DOWN: u32 = 6;
-pub const ANIM_ATTACK_1_SIDE: u32 = 7;
-pub const ANIM_ATTACK_2_SIDE: u32 = 8;
-pub const ANIM_ATTACK_3_SIDE: u32 = 9;
-pub const ANIM_ATTACK_1_UP: u32 = 10;
-pub const ANIM_ATTACK_2_UP: u32 = 11;
-pub const ANIM_ATTACK_3_UP: u32 = 12;
-
-// Monster animation rows
-pub const ANIM_HURT: u32 = 1;
-pub const ANIM_DEAD: u32 = 2;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntityKind {
-    Hero,
-    Monster,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Facing {
-    Side,
-    Up,
-    Down,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct PlayerInput {
-    pub move_x: f32,
-    pub move_y: f32,
-    pub attack: bool,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct GameConfig {
-    pub world_width: f32,
-    pub world_height: f32,
-    pub player_speed: f32,
-    pub idle_frames: u32,
-    pub walk_frames: u32,
-    pub attack_frames: u32,
-    pub idle_frame_duration: f32,
-    pub walk_frame_duration: f32,
-}
-
-impl Default for GameConfig {
-    fn default() -> Self {
-        Self {
-            world_width: 640.0,
-            world_height: 360.0,
-            player_speed: 145.0,
-            idle_frames: 4,
-            walk_frames: 8,
-            attack_frames: 8,
-            idle_frame_duration: 0.25,
-            walk_frame_duration: 0.085,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Entity {
-    pub id: u32,
-    pub kind: EntityKind,
-    pub sprite_id: u32,
-    pub anim_id: u32,
-    pub frame_idx: u32,
-    pub anim_timer: f32,
-    pub x: f32,
-    pub y: f32,
-    pub spawn_x: f32,
-    pub spawn_y: f32,
-    pub vx: f32,
-    pub vy: f32,
-    pub knockback_vx: f32,
-    pub knockback_vy: f32,
-    pub flip_x: bool,
-    pub facing: Facing,
-    pub hp: f32,
-    pub max_hp: f32,
-    pub attack_timer: f32,
-    pub attack_elapsed: f32,
-    pub attack_has_hit: bool,
-    pub combo_step: u32,
-    pub combo_window_timer: f32,
-    pub queued_attack: bool,
-    pub hit_flash_timer: f32,
-    pub hurt_timer: f32,
-    pub respawn_timer: f32,
-}
-
-impl Entity {
-    pub fn new_hero(id: u32, x: f32, y: f32) -> Self {
-        Self {
-            id,
-            kind: EntityKind::Hero,
-            sprite_id: SPRITE_HERO,
-            anim_id: ANIM_IDLE,
-            frame_idx: 0,
-            anim_timer: 0.0,
-            x,
-            y,
-            spawn_x: x,
-            spawn_y: y,
-            vx: 0.0,
-            vy: 0.0,
-            knockback_vx: 0.0,
-            knockback_vy: 0.0,
-            flip_x: false,
-            facing: Facing::Side,
-            hp: 100.0,
-            max_hp: 100.0,
-            attack_timer: 0.0,
-            attack_elapsed: 0.0,
-            attack_has_hit: false,
-            combo_step: 0,
-            combo_window_timer: 0.0,
-            queued_attack: false,
-            hit_flash_timer: 0.0,
-            hurt_timer: 0.0,
-            respawn_timer: 0.0,
-        }
-    }
-
-    pub fn new_monster(id: u32, x: f32, y: f32) -> Self {
-        Self {
-            id,
-            kind: EntityKind::Monster,
-            sprite_id: SPRITE_MONSTER,
-            anim_id: ANIM_IDLE,
-            frame_idx: 0,
-            anim_timer: 0.0,
-            x,
-            y,
-            spawn_x: x,
-            spawn_y: y,
-            vx: 0.0,
-            vy: 0.0,
-            knockback_vx: 0.0,
-            knockback_vy: 0.0,
-            flip_x: true,
-            facing: Facing::Side,
-            hp: MONSTER_BASE_HP,
-            max_hp: MONSTER_BASE_HP,
-            attack_timer: 0.0,
-            attack_elapsed: 0.0,
-            attack_has_hit: false,
-            combo_step: 0,
-            combo_window_timer: 0.0,
-            queued_attack: false,
-            hit_flash_timer: 0.0,
-            hurt_timer: 0.0,
-            respawn_timer: 0.0,
-        }
-    }
-
-    pub fn new_mid_boss(id: u32, x: f32, y: f32) -> Self {
-        let mut boss = Self::new_monster(id, x, y);
-        boss.sprite_id = SPRITE_MID_BOSS;
-        boss.hp = MID_BOSS_HP;
-        boss.max_hp = MID_BOSS_HP;
-        boss
-    }
-
-    pub fn is_mid_boss(&self) -> bool {
-        self.sprite_id == SPRITE_MID_BOSS
-    }
-
-    pub fn set_anim(&mut self, next_anim: u32) {
-        if self.anim_id != next_anim {
-            self.anim_id = next_anim;
-            self.frame_idx = 0;
-            self.anim_timer = 0.0;
-        }
-    }
-}
+const HERO_PICKUP_RANGE: f32 = 44.0;
+const PING_DURATION_SEC: f32 = 4.0;
 
 #[derive(Debug, Clone)]
 pub struct GameState {
     pub config: GameConfig,
     pub entities: Vec<Entity>,
+    pub noise: NoiseSystem,
+    pub extraction: ExtractionState,
+    pub ping: Option<PingState>,
+    pub next_entity_id: u32,
     pub tick_count: u64,
     pub hitstop_timer: f32,
     pub camera_shake: f32,
@@ -214,46 +31,282 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(config: GameConfig) -> Self {
-        let w = config.world_width;
-        let h = config.world_height;
-        let mut entities = Vec::with_capacity(1 + MONSTER_COUNT + MID_BOSS_COUNT);
-        entities.push(Entity::new_hero(1, w * 0.20, h * 0.55));
-
-        const MONSTER_SPAWNS: [(f32, f32); MONSTER_COUNT] = [
-            (0.42, 0.24),
-            (0.55, 0.20),
-            (0.69, 0.24),
-            (0.39, 0.48),
-            (0.53, 0.44),
-            (0.67, 0.45),
-            (0.43, 0.72),
-            (0.57, 0.70),
-            (0.71, 0.76),
-            (0.84, 0.30),
-        ];
-
-        for (i, (rx, ry)) in MONSTER_SPAWNS.iter().enumerate() {
-            entities.push(Entity::new_monster(2 + i as u32, w * rx, h * ry));
-        }
-
-        let boss_id = 2 + MONSTER_COUNT as u32;
-        entities.push(Entity::new_mid_boss(boss_id, w * 0.84, h * 0.58));
-
-        Self {
+        let mut state = Self {
             config,
-            entities,
+            entities: Vec::new(),
+            noise: NoiseSystem::default(),
+            extraction: ExtractionState::new(&config, 1),
+            ping: None,
+            next_entity_id: 2,
             tick_count: 0,
             hitstop_timer: 0.0,
             camera_shake: 0.0,
             combo: ComboTracker::default(),
             last_hit_fx: HitFxEvent::default(),
+        };
+        state.populate_round(1);
+        state
+    }
+
+    fn populate_round(&mut self, round: u32) {
+        self.entities.clear();
+        self.noise.clear();
+        self.ping = None;
+        self.hitstop_timer = 0.0;
+        self.camera_shake = 0.0;
+        self.combo = ComboTracker::default();
+        self.extraction = ExtractionState::new(&self.config, round);
+
+        let hx = self.config.zone_x.clamp(28.0, self.config.world_width - 28.0);
+        let hy = self.config.zone_y.clamp(28.0, self.config.world_height - 28.0);
+        self.entities.push(Entity::new_hero(1, hx, hy));
+        self.next_entity_id = 2;
+
+        for i in 0..self.config.ally_bot_count {
+            let offset_y = if i % 2 == 0 { -22.0 } else { 22.0 } * ((i / 2) as f32 + 1.0);
+            let ax = (hx + 22.0).clamp(24.0, self.config.world_width - 24.0);
+            let ay = (hy + offset_y).clamp(24.0, self.config.world_height - 24.0);
+            let id = self.alloc_entity_id();
+            self.entities.push(Entity::new_ally(id, ax, ay));
+        }
+
+        for _ in 0..self.config.monster_count {
+            self.spawn_monster_internal(false);
+        }
+        if self.config.include_mid_boss {
+            self.spawn_monster_internal(true);
+        }
+    }
+
+    fn alloc_entity_id(&mut self) -> u32 {
+        let id = self.next_entity_id;
+        self.next_entity_id = self.next_entity_id.wrapping_add(1).max(2);
+        id
+    }
+
+    fn spawn_monster_internal(&mut self, is_boss: bool) {
+        let margin = 28.0;
+        let min_x = (self.config.zone_x + self.config.zone_radius + 95.0)
+            .min(self.config.world_width * 0.55);
+        let max_x = (self.config.world_width - margin).max(min_x + 10.0);
+        let max_y = (self.config.world_height - margin).max(margin + 10.0);
+        let x = if is_boss {
+            (self.config.world_width * 0.84).clamp(min_x, max_x)
+        } else {
+            min_x + self.extraction.next_rand_f32() * (max_x - min_x)
+        };
+        let y = if is_boss {
+            (self.config.world_height * 0.55).clamp(margin, max_y)
+        } else {
+            margin + self.extraction.next_rand_f32() * (max_y - margin)
+        };
+        let id = self.alloc_entity_id();
+        let entity = if is_boss {
+            Entity::new_mid_boss(id, x, y)
+        } else {
+            Entity::new_monster(id, x, y)
+        };
+        self.entities.push(entity);
+    }
+
+    pub fn reset_round(&mut self) {
+        let next_round = if self.extraction.round_status == ROUND_WON {
+            self.extraction.round + 1
+        } else {
+            1
+        };
+        self.populate_round(next_round);
+    }
+
+    pub fn update_config_json(&mut self, json: &str) -> bool {
+        if !self.config.apply_json(json) {
+            return false;
+        }
+        if self.extraction.time_left > self.config.round_duration_sec {
+            self.extraction.time_left = self.config.round_duration_sec;
+        }
+        if self.config.god_mode {
+            if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
+                if hero.downed {
+                    hero.downed = false;
+                    hero.hp = hero.max_hp;
+                    hero.revive_progress = 0.0;
+                }
+            }
+        }
+        self.sync_live_entity_counts();
+        true
+    }
+
+    fn sync_live_entity_counts(&mut self) {
+        let cur_allies = self.entities.iter().filter(|e| e.kind == EntityKind::AllyBot).count();
+        if cur_allies < self.config.ally_bot_count {
+            let (hx, hy) = self
+                .entities
+                .iter()
+                .find(|e| e.kind == EntityKind::Hero)
+                .map(|e| (e.x, e.y))
+                .unwrap_or((self.config.zone_x, self.config.zone_y));
+            for _ in cur_allies..self.config.ally_bot_count {
+                let id = self.alloc_entity_id();
+                self.entities.push(Entity::new_ally(id, hx + 18.0, hy));
+            }
+        } else if cur_allies > self.config.ally_bot_count {
+            let mut drop = cur_allies - self.config.ally_bot_count;
+            let mut i = self.entities.len();
+            while i > 0 && drop > 0 {
+                i -= 1;
+                if self.entities[i].kind == EntityKind::AllyBot {
+                    self.entities.remove(i);
+                    drop -= 1;
+                }
+            }
+        }
+
+        let cur_mobs = self
+            .entities
+            .iter()
+            .filter(|e| e.kind == EntityKind::Monster && !e.is_mid_boss())
+            .count();
+        if cur_mobs < self.config.monster_count {
+            for _ in cur_mobs..self.config.monster_count {
+                self.spawn_monster_internal(false);
+            }
+        } else if cur_mobs > self.config.monster_count {
+            let mut drop = cur_mobs - self.config.monster_count;
+            let mut i = self.entities.len();
+            while i > 0 && drop > 0 {
+                i -= 1;
+                if self.entities[i].kind == EntityKind::Monster && !self.entities[i].is_mid_boss() {
+                    self.entities.remove(i);
+                    drop -= 1;
+                }
+            }
+        }
+
+        let has_boss = self.entities.iter().any(|e| e.is_mid_boss());
+        if self.config.include_mid_boss && !has_boss {
+            self.spawn_monster_internal(true);
+        } else if !self.config.include_mid_boss && has_boss {
+            self.entities.retain(|e| !e.is_mid_boss());
+        }
+    }
+
+    pub fn spawn_loot_now(&mut self) {
+        self.extraction.spawn_extra_loot(&self.config);
+    }
+
+    pub fn spawn_monster_now(&mut self) {
+        self.spawn_monster_internal(false);
+    }
+
+    pub fn clear_monsters(&mut self) {
+        self.entities.retain(|e| e.kind != EntityKind::Monster);
+    }
+
+    pub fn set_sprint(&mut self, sprinting: bool) {
+        if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
+            hero.sprinting = sprinting;
+        }
+    }
+
+    pub fn set_flashlight(&mut self, enabled: bool) {
+        if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
+            hero.flashlight_on = enabled;
+        }
+    }
+
+    pub fn set_player_aim(&mut self, angle: f32) {
+        if !angle.is_finite() {
+            return;
+        }
+        if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
+            hero.aim_angle = angle;
+        }
+    }
+
+    pub fn player_interact(&mut self) -> bool {
+        let Some((hx, hy, downed)) = self
+            .entities
+            .iter()
+            .find(|e| e.kind == EntityKind::Hero)
+            .map(|e| (e.x, e.y, e.downed))
+        else {
+            return false;
+        };
+        if downed {
+            return false;
+        }
+
+        // 1. Revive downed ally in range
+        if let Some(ally) = self.entities.iter_mut().find(|e| {
+            e.kind == EntityKind::AllyBot
+                && e.downed
+                && (e.x - hx).hypot(e.y - hy) <= REVIVE_RANGE
+        }) {
+            let ally_id = ally.id;
+            ally.revive_progress += 0.5;
+            if ally.revive_progress >= self.config.revive_sec {
+                ally.downed = false;
+                ally.hp = (ally.max_hp * 0.5).max(1.0);
+                ally.revive_progress = 0.0;
+            }
+            if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
+                hero.revive_target_id = ally_id;
+            }
+            return true;
+        }
+
+        // 2. Bank carried loot inside extraction zone
+        if ExtractionState::in_extraction_zone(hx, hy, &self.config) {
+            let (count, _) = self.extraction.bank_carried(1);
+            if count > 0 {
+                return true;
+            }
+        }
+
+        // 3. Pick up nearest ground loot
+        self.extraction
+            .pickup_nearest(1, hx, hy, HERO_PICKUP_RANGE, self.config.max_carry)
+    }
+
+    pub fn player_throw_loot(&mut self) -> bool {
+        let Some((hx, hy, aim, downed)) = self
+            .entities
+            .iter()
+            .find(|e| e.kind == EntityKind::Hero)
+            .map(|e| (e.x, e.y, e.aim_angle, e.downed))
+        else {
+            return false;
+        };
+        if downed {
+            return false;
+        }
+        self.extraction.throw_one(1, hx, hy, aim)
+    }
+
+    pub fn player_ping(&mut self, kind: u32) {
+        if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
+            hero.ping_timer = PING_DURATION_SEC;
+            self.ping = Some(PingState {
+                x: hero.x,
+                y: hero.y,
+                kind: kind.min(3),
+                timer: PING_DURATION_SEC,
+            });
         }
     }
 
     pub fn apply_input(&mut self, entity_id: u32, input: PlayerInput) {
+        let (carried_count, _) = self.extraction.carried_by(entity_id);
         let Some(entity) = self.entities.iter_mut().find(|e| e.id == entity_id) else {
             return;
         };
+        if entity.downed {
+            entity.vx = 0.0;
+            entity.vy = 0.0;
+            return;
+        }
 
         let mut dx = input.move_x.clamp(-1.0, 1.0);
         let mut dy = input.move_y.clamp(-1.0, 1.0);
@@ -264,29 +317,28 @@ impl GameState {
             dy *= inv_len;
         }
 
-        // Slow movement slightly during melee swing so attacks feel grounded
-        let move_scale = if entity.attack_timer > 0.0 { 0.3 } else { 1.0 };
-        entity.vx = dx * self.config.player_speed * move_scale;
-        entity.vy = dy * self.config.player_speed * move_scale;
+        let sprint_mult = if entity.sprinting { self.config.sprint_multiplier } else { 1.0 };
+        let weight_mult = (1.0 - carried_count as f32 * self.config.carry_slow_per_item).max(0.35);
+        let attack_mult = if entity.attack_timer > 0.0 { 0.3 } else { 1.0 };
+        let speed = self.config.player_speed * sprint_mult * weight_mult * attack_mult;
+        entity.vx = dx * speed;
+        entity.vy = dy * speed;
 
         if entity.attack_timer <= 0.0 && (dx.abs() > 0.01 || dy.abs() > 0.01) {
             if dy.abs() > dx.abs() {
                 entity.facing = if dy < 0.0 { Facing::Up } else { Facing::Down };
             } else {
                 entity.facing = Facing::Side;
-                if dx < -0.01 {
-                    entity.flip_x = true;
-                } else if dx > 0.01 {
-                    entity.flip_x = false;
-                }
+                if dx < -0.01 { entity.flip_x = true; } else if dx > 0.01 { entity.flip_x = false; }
             }
         }
 
         if input.attack {
             if entity.attack_timer <= 0.0 {
                 start_attack(entity);
+                let (ax, ay) = (entity.x, entity.y);
+                self.noise.emit(ax, ay, self.config.attack_radius);
             } else {
-                // Buffer next hit in the 1 -> 2 -> 3 combo
                 entity.queued_attack = true;
             }
         }
@@ -295,8 +347,6 @@ impl GameState {
     pub fn tick(&mut self, dt_sec: f32) {
         let dt = dt_sec.clamp(0.0, 0.1);
         self.tick_count = self.tick_count.wrapping_add(1);
-
-        // Camera shake decays even during hitstop for crisp vibration
         self.camera_shake = (self.camera_shake - dt * 42.0).max(0.0);
 
         if self.hitstop_timer > 0.0 {
@@ -304,116 +354,123 @@ impl GameState {
             return;
         }
 
-        crate::ai::update_monster_ai(&mut self.entities);
+        if let Some(p) = &mut self.ping {
+            p.timer = (p.timer - dt).max(0.0);
+            if p.timer <= 0.0 {
+                self.ping = None;
+            }
+        }
+
+        self.noise.tick(dt, self.config.noise_decay_per_sec);
+        update_monster_ai(&mut self.entities, &self.config, &self.noise, dt);
+        update_ally_ai(&mut self.entities, &mut self.extraction, &self.config, self.ping, dt);
+        self.tick_hero_revive_channel(dt);
 
         let margin = 24.0;
         let max_x = (self.config.world_width - margin).max(margin);
         let max_y = (self.config.world_height - margin).max(margin);
-
         let config = self.config;
+        let mut emitted_noise: Vec<(f32, f32, f32)> = Vec::new();
+
         for entity in &mut self.entities {
             entity.hit_flash_timer = (entity.hit_flash_timer - dt).max(0.0);
+            entity.ping_timer = (entity.ping_timer - dt).max(0.0);
 
-            // Apply velocity + knockback with exponential damping
-            entity.x = (entity.x + (entity.vx + entity.knockback_vx) * dt).clamp(margin, max_x);
-            entity.y = (entity.y + (entity.vy + entity.knockback_vy) * dt).clamp(margin, max_y);
+            if !entity.downed {
+                entity.x = (entity.x + (entity.vx + entity.knockback_vx) * dt).clamp(margin, max_x);
+                entity.y = (entity.y + (entity.vy + entity.knockback_vy) * dt).clamp(margin, max_y);
+            }
             let damp = (1.0 - dt * 11.0).max(0.0);
             entity.knockback_vx *= damp;
             entity.knockback_vy *= damp;
 
             match entity.kind {
-                EntityKind::Hero => Self::update_hero(config, entity, dt),
-                EntityKind::Monster => Self::update_monster(entity, dt),
+                EntityKind::Hero => update_hero_anim(config, entity, dt, &mut emitted_noise),
+                EntityKind::AllyBot => update_ally_anim(config, entity, dt),
+                EntityKind::Monster => update_monster_anim(entity, dt),
             }
         }
 
+        for (nx, ny, r) in emitted_noise {
+            self.noise.emit(nx, ny, r);
+        }
+        self.extraction.tick(dt, &self.config, &self.entities, &mut self.noise);
         self.combo.tick(dt);
 
-        if let Some((hitstop, shake)) = resolve_melee_hits(
-            &mut self.entities,
-            &mut self.combo,
-            &mut self.last_hit_fx,
-        ) {
+        if let Some((hitstop, shake)) =
+            resolve_melee_hits(&mut self.entities, &mut self.combo, &mut self.last_hit_fx)
+        {
             self.hitstop_timer = hitstop;
             self.camera_shake = self.camera_shake.max(shake);
         }
+        self.evaluate_round_status();
     }
 
-    fn update_hero(config: GameConfig, entity: &mut Entity, dt: f32) {
-        if entity.attack_timer > 0.0 {
-            entity.attack_elapsed += dt;
-            entity.attack_timer = (entity.attack_timer - dt).max(0.0);
-
-            if entity.attack_timer <= 0.0 && entity.queued_attack {
-                start_attack(entity);
-            }
-        } else if entity.combo_window_timer > 0.0 {
-            entity.combo_window_timer = (entity.combo_window_timer - dt).max(0.0);
-            if entity.combo_window_timer <= 0.0 {
-                entity.combo_step = 0;
-            }
-        }
-
-        if entity.attack_timer > 0.0 {
-            let spec = combo_spec(entity.combo_step);
-            entity.set_anim(attack_anim_for(entity.combo_step, entity.facing));
-            let progress = (entity.attack_elapsed / spec.duration).clamp(0.0, 0.999);
-            entity.frame_idx = (progress * config.attack_frames as f32) as u32;
+    fn tick_hero_revive_channel(&mut self, dt: f32) {
+        let Some((hx, hy, downed, target_id)) = self
+            .entities
+            .iter()
+            .find(|e| e.kind == EntityKind::Hero)
+            .map(|e| (e.x, e.y, e.downed, e.revive_target_id))
+        else {
             return;
-        }
-
-        if entity.vx.abs() > 0.01 || entity.vy.abs() > 0.01 {
-            let walk_anim = if entity.vy.abs() > entity.vx.abs() {
-                if entity.vy < 0.0 {
-                    ANIM_WALK_UP
-                } else {
-                    ANIM_WALK_DOWN
-                }
-            } else {
-                ANIM_WALK
-            };
-            entity.set_anim(walk_anim);
-        } else {
-            entity.set_anim(ANIM_IDLE);
-        }
-
-        let (frames, dur) = match entity.anim_id {
-            ANIM_WALK | ANIM_WALK_UP | ANIM_WALK_DOWN => {
-                (config.walk_frames, config.walk_frame_duration)
-            }
-            _ => (config.idle_frames, config.idle_frame_duration),
         };
-        advance_loop_anim(entity, dt, frames, dur);
-    }
-
-    fn update_monster(entity: &mut Entity, dt: f32) {
-        if entity.hp <= 0.0 {
-            entity.set_anim(ANIM_DEAD);
-            entity.respawn_timer = (entity.respawn_timer - dt).max(0.0);
-            advance_loop_anim(entity, dt, 4, 0.2);
-            if entity.respawn_timer <= 0.0 {
-                entity.hp = entity.max_hp;
-                entity.x = entity.spawn_x;
-                entity.y = entity.spawn_y;
-                entity.knockback_vx = 0.0;
-                entity.knockback_vy = 0.0;
-                entity.set_anim(ANIM_IDLE);
-            }
+        if downed || target_id == 0 {
             return;
         }
-
-        if entity.hurt_timer > 0.0 {
-            entity.hurt_timer = (entity.hurt_timer - dt).max(0.0);
-            entity.set_anim(ANIM_HURT);
-            advance_loop_anim(entity, dt, 4, 0.08);
-        } else {
-            entity.set_anim(ANIM_IDLE);
-            advance_loop_anim(entity, dt, 4, 0.22);
+        let mut keep = false;
+        if let Some(ally) = self.entities.iter_mut().find(|e| e.id == target_id && e.downed) {
+            if (ally.x - hx).hypot(ally.y - hy) <= REVIVE_RANGE {
+                ally.revive_progress += dt;
+                if ally.revive_progress >= self.config.revive_sec {
+                    ally.downed = false;
+                    ally.hp = (ally.max_hp * 0.5).max(1.0);
+                    ally.revive_progress = 0.0;
+                } else {
+                    keep = true;
+                }
+            }
+        }
+        if !keep {
+            if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
+                hero.revive_target_id = 0;
+            }
         }
     }
 
-    /// Writes zero-copy render records into `out`:
-    /// `[sprite_id, anim_id, frame_idx, x, y, flip_x, hit_flash, hp_ratio]` per entity.
+    fn evaluate_round_status(&mut self) {
+        if self.extraction.round_status != ROUND_PLAYING {
+            return;
+        }
+        let hero = self.entities.iter().find(|e| e.kind == EntityKind::Hero);
+        let hero_in_zone = hero.map_or(false, |h| {
+            !h.downed && ExtractionState::in_extraction_zone(h.x, h.y, &self.config)
+        });
+        if self.extraction.banked_value >= self.config.quota_target && hero_in_zone {
+            self.extraction.round_status = ROUND_WON;
+            return;
+        }
+        if self.extraction.time_left <= 0.0 {
+            self.extraction.round_status = if self.extraction.banked_value >= self.config.quota_target {
+                ROUND_WON
+            } else {
+                ROUND_LOST
+            };
+            return;
+        }
+        if !self.config.god_mode {
+            let any_alive = self
+                .entities
+                .iter()
+                .any(|e| matches!(e.kind, EntityKind::Hero | EntityKind::AllyBot) && !e.downed);
+            if !any_alive {
+                self.extraction.round_status = ROUND_LOST;
+            }
+        }
+    }
+
+    /// Writes zero-copy render records (stride 10):
+    /// `[sprite_id, anim_id, frame_idx, x, y, flip_x, hit_flash, hp_ratio, aim_angle, flags]`
     pub fn write_render_buffer(&self, out: &mut Vec<f32>) {
         out.clear();
         out.reserve(self.entities.len() * RENDER_RECORD_STRIDE);
@@ -424,6 +481,14 @@ impl GameState {
             } else {
                 1.0
             };
+            let mut flags = 0u32;
+            if entity.downed { flags |= FLAG_DOWNED; }
+            if entity.sprinting { flags |= FLAG_SPRINTING; }
+            if entity.flashlight_on { flags |= FLAG_FLASHLIGHT_ON; }
+            if entity.frozen_by_light { flags |= FLAG_FROZEN_BY_LIGHT; }
+            if self.extraction.carried_by(entity.id).0 > 0 { flags |= FLAG_CARRYING_LOOT; }
+            if entity.ping_timer > 0.0 { flags |= FLAG_PING_ACTIVE; }
+
             out.push(entity.sprite_id as f32);
             out.push(entity.anim_id as f32);
             out.push(entity.frame_idx as f32);
@@ -432,127 +497,54 @@ impl GameState {
             out.push(if entity.flip_x { 1.0 } else { 0.0 });
             out.push(hit_flash);
             out.push(hp_ratio);
+            out.push(entity.aim_angle);
+            out.push(flags as f32);
         }
     }
-}
 
-fn advance_loop_anim(entity: &mut Entity, dt: f32, frame_count: u32, frame_duration: f32) {
-    if frame_count > 0 && frame_duration > 0.0 {
-        entity.anim_timer += dt;
-        while entity.anim_timer >= frame_duration {
-            entity.anim_timer -= frame_duration;
-            entity.frame_idx = (entity.frame_idx + 1) % frame_count;
-        }
-    }
-}
+    /// Writes fixed 14-float HUD buffer matching `docs/horror_coop_spec.md`.
+    pub fn write_hud_buffer(&self, out: &mut [f32; HUD_BUFFER_LEN]) {
+        let hero = self.entities.iter().find(|e| e.kind == EntityKind::Hero);
+        let (hx, hy) = hero.map(|h| (h.x, h.y)).unwrap_or((0.0, 0.0));
+        let (carried_count, carried_value) = self.extraction.carried_by(1);
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hero_chains_three_hit_combo() {
-        let mut state = GameState::new(GameConfig::default());
-
-        // 1st hit (default Side facing)
-        state.apply_input(1, PlayerInput { attack: true, ..Default::default() });
-        state.tick(0.05);
-        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_1_SIDE);
-        assert_eq!(state.entities[0].combo_step, 1);
-
-        // Buffer 2nd hit while 1st hit finishes
-        state.apply_input(1, PlayerInput { attack: true, ..Default::default() });
-        for _ in 0..4 {
-            state.tick(0.08);
-        }
-        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_2_SIDE);
-        assert_eq!(state.entities[0].combo_step, 2);
-
-        // Buffer 3rd hit
-        state.apply_input(1, PlayerInput { attack: true, ..Default::default() });
-        for _ in 0..4 {
-            state.tick(0.08);
-        }
-        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_3_SIDE);
-        assert_eq!(state.entities[0].combo_step, 3);
-    }
-
-    #[test]
-    fn hero_uses_up_and_down_attack_animations() {
-        let mut state = GameState::new(GameConfig::default());
-
-        // Face up and attack
-        state.apply_input(1, PlayerInput { move_y: -1.0, attack: true, ..Default::default() });
-        state.tick(0.05);
-        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_1_UP);
-
-        // Wait for attack to finish, then face down and attack
-        for _ in 0..10 {
-            state.tick(0.08);
-        }
-        state.apply_input(1, PlayerInput { move_y: 1.0, attack: true, ..Default::default() });
-        state.tick(0.05);
-        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_1);
-    }
-
-    #[test]
-    fn melee_hit_triggers_damage_knockback_hitstop_and_shake() {
-        let mut state = GameState::new(GameConfig::default());
-        // Position hero right next to monster
-        state.entities[0].x = state.entities[1].x - 36.0;
-        state.entities[0].y = state.entities[1].y;
-        let initial_hp = state.entities[1].hp;
-        let initial_mx = state.entities[1].x;
-
-        state.apply_input(1, PlayerInput { attack: true, ..Default::default() });
-        state.tick(0.06);
-        state.tick(0.06);
-
-        assert!(state.entities[1].hp < initial_hp);
-        assert!(state.hitstop_timer > 0.0);
-        assert!(state.camera_shake > 0.0);
-        assert_eq!(state.last_hit_fx.seq, 1);
-        assert_eq!(state.last_hit_fx.combo_step, 1);
-
-        // Advance past hitstop so knockback moves the monster
-        state.tick(0.06);
-        state.tick(0.05);
-        assert!(state.entities[1].x > initial_mx);
-    }
-
-    #[test]
-    fn render_buffer_matches_eight_float_stride_for_all_entities() {
-        let state = GameState::new(GameConfig::default());
-        let mut buf = Vec::new();
-        state.write_render_buffer(&mut buf);
-
-        let expected = 1 + MONSTER_COUNT + MID_BOSS_COUNT;
-        assert_eq!(buf.len(), RENDER_RECORD_STRIDE * expected);
-        assert_eq!(buf[0], SPRITE_HERO as f32);
-        assert_eq!(buf[RENDER_RECORD_STRIDE], SPRITE_MONSTER as f32);
-        assert_eq!(
-            buf[RENDER_RECORD_STRIDE * (expected - 1)],
-            SPRITE_MID_BOSS as f32
-        );
-    }
-
-    #[test]
-    fn spawns_ten_monsters_and_one_ten_x_hp_mid_boss() {
-        let state = GameState::new(GameConfig::default());
-        let normal_monsters: Vec<&Entity> = state
+        let nearest_monster_dist = self
             .entities
             .iter()
-            .filter(|e| e.kind == EntityKind::Monster && !e.is_mid_boss())
-            .collect();
-        let bosses: Vec<&Entity> = state
-            .entities
-            .iter()
-            .filter(|e| e.is_mid_boss())
-            .collect();
+            .filter(|e| e.kind == EntityKind::Monster && e.hp > 0.0)
+            .map(|m| (m.x - hx).hypot(m.y - hy))
+            .fold(9999.0f32, f32::min);
 
-        assert_eq!(normal_monsters.len(), 10);
-        assert_eq!(bosses.len(), 1);
-        assert_eq!(bosses[0].max_hp, normal_monsters[0].max_hp * 10.0);
-        assert_eq!(bosses[0].hp, MID_BOSS_HP);
+        let player_state = if self.extraction.round_status == ROUND_WON {
+            2.0
+        } else if hero.map_or(true, |h| h.downed) {
+            1.0
+        } else {
+            0.0
+        };
+
+        let mut ally_total = 0u32;
+        let mut ally_alive = 0u32;
+        for e in &self.entities {
+            if e.kind == EntityKind::AllyBot {
+                ally_total += 1;
+                if !e.downed { ally_alive += 1; }
+            }
+        }
+
+        out[0] = self.extraction.round as f32;
+        out[1] = self.extraction.time_left;
+        out[2] = self.extraction.banked_value;
+        out[3] = self.config.quota_target;
+        out[4] = carried_count as f32;
+        out[5] = carried_value;
+        out[6] = self.config.zone_x;
+        out[7] = self.config.zone_y;
+        out[8] = self.config.zone_radius;
+        out[9] = nearest_monster_dist;
+        out[10] = player_state;
+        out[11] = self.extraction.round_status as f32;
+        out[12] = ally_alive as f32;
+        out[13] = ally_total as f32;
     }
 }

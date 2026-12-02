@@ -4,7 +4,46 @@
     "height": 360
   },
   "player": {
-    "speed": 140
+    "speed": 140,
+    "sprintMultiplier": 1.55,
+    "carrySlowPerItem": 0.12,
+    "maxCarry": 3,
+    "reviveSec": 3.0,
+    "godMode": false
+  },
+  "lighting": {
+    "darknessAlpha": 0.92,
+    "flashlightRadius": 175,
+    "flashlightAngleDeg": 52,
+    "ambientRadius": 44,
+    "flickerIntensity": 0.15,
+    "heartbeatDistance": 150
+  },
+  "noise": {
+    "walkRadius": 55,
+    "sprintRadius": 145,
+    "attackRadius": 130,
+    "throwRadius": 190,
+    "decayPerSec": 110
+  },
+  "ai": {
+    "hearingSensitivity": 1.0,
+    "monsterSpeed": 78,
+    "bossSpeed": 62,
+    "freezeOnLight": true,
+    "fleeOnLight": false,
+    "allyBotCount": 2,
+    "monsterCount": 6,
+    "includeMidBoss": true
+  },
+  "extraction": {
+    "roundDurationSec": 120,
+    "quotaTarget": 500,
+    "lootCount": 12,
+    "lootBaseValue": 75,
+    "zoneX": 72,
+    "zoneY": 180,
+    "zoneRadius": 46
   },
   "network": {
     "mode": "local_dummy",

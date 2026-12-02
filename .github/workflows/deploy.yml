@@ -77,6 +77,9 @@ jobs:
           sed -i -E "s/\?v=[a-zA-Z0-9._-]+/?v=${VER}/g" web/index.html web/main.js
           echo "Stamped web assets with ?v=${VER}"
 
+      - name: Strip admin dashboard from public deployment
+        run: rm -f web/admin.js web/admin.css
+
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
 

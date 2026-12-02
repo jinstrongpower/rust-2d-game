@@ -1,60 +1,116 @@
-//! Monster chase & separation AI (headless).
-//!
-//! Moves living monsters toward the hero up to their melee attack range,
-//! while applying gentle separation so crowds surround the hero instead of
-//! collapsing onto a single pixel.
+//! Horror Co-op AI: noise-driven monster hearing, flashlight cone freeze/flee,
+//! melee attacks, and cooperative AllyBot (collect, bank, evade, revive).
 
-use crate::game::{Entity, EntityKind};
+use std::f32::consts::PI;
 
-pub const MONSTER_CHASE_SPEED: f32 = 52.0;
-pub const MID_BOSS_CHASE_SPEED: f32 = 38.0;
+use crate::config::GameConfig;
+use crate::extraction::ExtractionState;
+use crate::game::{Entity, EntityKind, Facing, PingState};
+use crate::noise::NoiseSystem;
+
+pub const MONSTER_CHASE_SPEED: f32 = 78.0;
+pub const MID_BOSS_CHASE_SPEED: f32 = 62.0;
 
 pub const MONSTER_ATTACK_RANGE: f32 = 32.0;
 pub const MID_BOSS_ATTACK_RANGE: f32 = 46.0;
+
+pub const REVIVE_RANGE: f32 = 46.0;
+const ALLY_PICKUP_RANGE: f32 = 36.0;
+const ALLY_EVADE_DIST: f32 = 62.0;
+const MONSTER_MELEE_COOLDOWN: f32 = 1.0;
+const MONSTER_DAMAGE: f32 = 34.0;
+const MID_BOSS_DAMAGE: f32 = 50.0;
 
 const MONSTER_SEPARATION_RADIUS: f32 = 24.0;
 const BOSS_SEPARATION_RADIUS: f32 = 36.0;
 const SEPARATION_STRENGTH: f32 = 65.0;
 
-/// Updates monster `vx`, `vy`, and `flip_x` so they approach the hero to attack.
-pub fn update_monster_ai(entities: &mut [Entity]) {
-    let Some(hero) = entities.iter().find(|e| e.kind == EntityKind::Hero) else {
-        return;
-    };
-    let hero_x = hero.x;
-    let hero_y = hero.y;
+fn wrap_angle(mut a: f32) -> f32 {
+    while a > PI {
+        a -= 2.0 * PI;
+    }
+    while a < -PI {
+        a += 2.0 * PI;
+    }
+    a
+}
 
-    // Snapshot positions of living monsters for crowd separation without borrow conflicts
-    let positions: Vec<(usize, f32, f32, bool)> = entities
+/// Returns true if `(tx, ty)` lies inside a flashlight cone from `(sx, sy)`.
+pub fn is_in_flashlight_cone(
+    tx: f32,
+    ty: f32,
+    sx: f32,
+    sy: f32,
+    aim_angle: f32,
+    radius: f32,
+    half_angle_rad: f32,
+) -> bool {
+    let dx = tx - sx;
+    let dy = ty - sy;
+    let dist_sq = dx * dx + dy * dy;
+    if dist_sq < 1e-4 || dist_sq > radius * radius {
+        return false;
+    }
+    let angle = dy.atan2(dx);
+    wrap_angle(angle - aim_angle).abs() <= half_angle_rad
+}
+
+/// Updates monster AI: flashlight freeze/flee, noise hearing aggro, close pursuit, and melee.
+pub fn update_monster_ai(
+    entities: &mut [Entity],
+    config: &GameConfig,
+    noise: &NoiseSystem,
+    dt: f32,
+) {
+    let half_cone = (config.flashlight_angle_deg * 0.5).to_radians();
+
+    let lights: Vec<(f32, f32, f32)> = entities
+        .iter()
+        .filter(|e| {
+            matches!(e.kind, EntityKind::Hero | EntityKind::AllyBot)
+                && !e.downed
+                && e.hp > 0.0
+                && e.flashlight_on
+        })
+        .map(|e| (e.x, e.y, e.aim_angle))
+        .collect();
+
+    let targets: Vec<(usize, f32, f32)> = entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            matches!(e.kind, EntityKind::Hero | EntityKind::AllyBot) && !e.downed && e.hp > 0.0
+        })
+        .map(|(i, e)| (i, e.x, e.y))
+        .collect();
+
+    let monster_positions: Vec<(usize, f32, f32, bool)> = entities
         .iter()
         .enumerate()
         .filter(|(_, e)| e.kind == EntityKind::Monster && e.hp > 0.0)
         .map(|(i, e)| (i, e.x, e.y, e.is_mid_boss()))
         .collect();
 
+    let close_aggro_range = (config.ambient_radius * 2.0).max(88.0);
+    let mut pending_hits: Vec<(usize, f32)> = Vec::new();
+
     for (idx, entity) in entities.iter_mut().enumerate() {
         if entity.kind != EntityKind::Monster {
             continue;
         }
+        entity.melee_cooldown = (entity.melee_cooldown - dt).max(0.0);
         if entity.hp <= 0.0 || entity.hurt_timer > 0.0 {
             entity.vx = 0.0;
             entity.vy = 0.0;
+            entity.frozen_by_light = false;
             continue;
         }
 
         let is_boss = entity.is_mid_boss();
-        let dx = hero_x - entity.x;
-        let dy = hero_y - entity.y;
-        let dist = (dx * dx + dy * dy).sqrt();
-
-        if dx.abs() > 1.0 {
-            entity.flip_x = dx < 0.0;
-        }
-
         let speed = if is_boss {
-            MID_BOSS_CHASE_SPEED
+            config.boss_speed
         } else {
-            MONSTER_CHASE_SPEED
+            config.monster_speed
         };
         let stop_range = if is_boss {
             MID_BOSS_ATTACK_RANGE
@@ -62,17 +118,102 @@ pub fn update_monster_ai(entities: &mut [Entity]) {
             MONSTER_ATTACK_RANGE
         };
 
-        let (mut vx, mut vy) = if dist > stop_range && dist > 0.001 {
-            let inv = 1.0 / dist;
-            (dx * inv * speed, dy * inv * speed)
-        } else {
-            (0.0, 0.0)
-        };
+        // 1. Flashlight cone reaction (freeze or flee)
+        let lit_by = lights.iter().find(|&&(lx, ly, aim)| {
+            is_in_flashlight_cone(
+                entity.x,
+                entity.y,
+                lx,
+                ly,
+                aim,
+                config.flashlight_radius,
+                half_cone,
+            )
+        });
 
-        // Soft separation from nearby monsters so the pack spreads out naturally
+        if let Some(&(lx, ly, _)) = lit_by {
+            if config.freeze_on_light {
+                entity.frozen_by_light = true;
+                entity.vx = 0.0;
+                entity.vy = 0.0;
+                continue;
+            } else if config.flee_on_light {
+                entity.frozen_by_light = true;
+                let dx = entity.x - lx;
+                let dy = entity.y - ly;
+                let dist = (dx * dx + dy * dy).sqrt().max(0.001);
+                let flee_speed = speed * 1.15;
+                entity.vx = (dx / dist) * flee_speed;
+                entity.vy = (dy / dist) * flee_speed;
+                entity.aim_angle = dy.atan2(dx);
+                if dx.abs() > 1.0 {
+                    entity.flip_x = dx < 0.0;
+                }
+                continue;
+            }
+        }
+        entity.frozen_by_light = false;
+
+        // 2. Hearing aggro from noise waves
+        if let Some((nx, ny, _)) =
+            noise.strongest_near(entity.x, entity.y, config.hearing_sensitivity)
+        {
+            entity.investigate_x = nx;
+            entity.investigate_y = ny;
+            entity.investigate_timer = 3.5;
+        }
+
+        // 3. Closest alive survivor check (close visual aggro & melee)
+        let closest_target = targets
+            .iter()
+            .map(|&(ti, tx, ty)| {
+                let d_sq = (tx - entity.x).powi(2) + (ty - entity.y).powi(2);
+                (ti, tx, ty, d_sq)
+            })
+            .min_by(|a, b| a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal));
+
+        let mut desired_vx = 0.0f32;
+        let mut desired_vy = 0.0f32;
+
+        if let Some((ti, tx, ty, d_sq)) = closest_target {
+            let dist = d_sq.sqrt();
+            if dist <= close_aggro_range {
+                let dx = tx - entity.x;
+                let dy = ty - entity.y;
+                if dx.abs() > 1.0 {
+                    entity.flip_x = dx < 0.0;
+                }
+                entity.aim_angle = dy.atan2(dx);
+                if dist > stop_range && dist > 0.001 {
+                    desired_vx = (dx / dist) * speed;
+                    desired_vy = (dy / dist) * speed;
+                } else if entity.melee_cooldown <= 0.0 {
+                    entity.melee_cooldown = MONSTER_MELEE_COOLDOWN;
+                    let dmg = if is_boss { MID_BOSS_DAMAGE } else { MONSTER_DAMAGE };
+                    pending_hits.push((ti, dmg));
+                }
+            } else if entity.investigate_timer > 0.0 {
+                entity.investigate_timer = (entity.investigate_timer - dt).max(0.0);
+                let dx = entity.investigate_x - entity.x;
+                let dy = entity.investigate_y - entity.y;
+                let idist = (dx * dx + dy * dy).sqrt();
+                if idist > 12.0 {
+                    desired_vx = (dx / idist) * speed;
+                    desired_vy = (dy / idist) * speed;
+                    entity.aim_angle = dy.atan2(dx);
+                    if dx.abs() > 1.0 {
+                        entity.flip_x = dx < 0.0;
+                    }
+                } else {
+                    entity.investigate_timer = 0.0;
+                }
+            }
+        }
+
+        // 4. Soft crowd separation
         let mut sep_x = 0.0f32;
         let mut sep_y = 0.0f32;
-        for &(other_idx, ox, oy, other_boss) in &positions {
+        for &(other_idx, ox, oy, other_boss) in &monster_positions {
             if other_idx == idx {
                 continue;
             }
@@ -86,16 +227,14 @@ pub fn update_monster_ai(entities: &mut [Entity]) {
             let d_sq = sx * sx + sy * sy;
             if d_sq > 0.0001 && d_sq < min_dist * min_dist {
                 let d = d_sq.sqrt();
-                let weight = (min_dist - d) / min_dist;
-                sep_x += (sx / d) * weight;
-                sep_y += (sy / d) * weight;
+                let w = (min_dist - d) / min_dist;
+                sep_x += (sx / d) * w;
+                sep_y += (sy / d) * w;
             }
         }
 
-        vx += sep_x * SEPARATION_STRENGTH;
-        vy += sep_y * SEPARATION_STRENGTH;
-
-        // Clamp combined velocity to avoid sudden spikes when tightly packed
+        let mut vx = desired_vx + sep_x * SEPARATION_STRENGTH;
+        let mut vy = desired_vy + sep_y * SEPARATION_STRENGTH;
         let max_speed = speed * 1.35;
         let v_sq = vx * vx + vy * vy;
         if v_sq > max_speed * max_speed {
@@ -103,52 +242,210 @@ pub fn update_monster_ai(entities: &mut [Entity]) {
             vx *= scale;
             vy *= scale;
         }
-
         entity.vx = vx;
         entity.vy = vy;
     }
+
+    // Apply monster melee hits to hero / allies
+    for (target_idx, dmg) in pending_hits {
+        if let Some(target) = entities.get_mut(target_idx) {
+            if target.kind == EntityKind::Hero && config.god_mode {
+                continue;
+            }
+            if target.downed {
+                continue;
+            }
+            target.hp = (target.hp - dmg).max(0.0);
+            target.hit_flash_timer = 0.16;
+            if target.hp <= 0.0 {
+                target.downed = true;
+                target.revive_progress = 0.0;
+                target.vx = 0.0;
+                target.vy = 0.0;
+            }
+        }
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::game::{GameConfig, GameState};
+/// Updates cooperative AllyBot AI: revive downed teammates, evade monsters,
+/// collect & bank loot, and respond to player pings.
+pub fn update_ally_ai(
+    entities: &mut [Entity],
+    extraction: &mut ExtractionState,
+    config: &GameConfig,
+    ping: Option<PingState>,
+    dt: f32,
+) {
+    let hero_pos = entities
+        .iter()
+        .find(|e| e.kind == EntityKind::Hero)
+        .map(|e| (e.x, e.y));
 
-    #[test]
-    fn monsters_and_mid_boss_approach_hero_until_attack_range() {
-        let mut state = GameState::new(GameConfig::default());
-        let hero_x = state.entities[0].x;
-        let hero_y = state.entities[0].y;
+    let monsters: Vec<(f32, f32)> = entities
+        .iter()
+        .filter(|e| e.kind == EntityKind::Monster && e.hp > 0.0)
+        .map(|e| (e.x, e.y))
+        .collect();
 
-        let initial_dist = |e: &Entity| ((e.x - hero_x).powi(2) + (e.y - hero_y).powi(2)).sqrt();
-        let monster_start = initial_dist(&state.entities[1]);
-        let boss_idx = state.entities.len() - 1;
-        let boss_start = initial_dist(&state.entities[boss_idx]);
+    let downed_allies: Vec<(u32, f32, f32)> = entities
+        .iter()
+        .filter(|e| matches!(e.kind, EntityKind::Hero | EntityKind::AllyBot) && e.downed)
+        .map(|e| (e.id, e.x, e.y))
+        .collect();
 
-        for _ in 0..20 {
-            state.tick(0.05);
+    let mut revive_ticks: Vec<(u32, f32)> = Vec::new();
+    let ally_base_speed = config.player_speed * 0.88;
+
+    for ally in entities.iter_mut() {
+        if ally.kind != EntityKind::AllyBot {
+            continue;
+        }
+        if ally.downed || ally.hp <= 0.0 {
+            ally.vx = 0.0;
+            ally.vy = 0.0;
+            continue;
         }
 
-        let monster_after = initial_dist(&state.entities[1]);
-        let boss_after = initial_dist(&state.entities[boss_idx]);
+        let (carried_count, carried_val) = extraction.carried_by(ally.id);
+        let weight_mult = (1.0 - carried_count as f32 * config.carry_slow_per_item).max(0.4);
+        let speed = ally_base_speed * weight_mult;
 
-        assert!(monster_after < monster_start);
-        assert!(boss_after < boss_start);
-        assert!(state.entities[1].flip_x);
-        assert!(state.entities[boss_idx].flip_x);
+        // 1. Revive downed hero or ally
+        if let Some(&(tid, tx, ty)) = downed_allies.iter().filter(|&&(id, _, _)| id != ally.id).min_by(|a, b| {
+            let da = (a.1 - ally.x).powi(2) + (a.2 - ally.y).powi(2);
+            let db = (b.1 - ally.x).powi(2) + (b.2 - ally.y).powi(2);
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        }) {
+            let dx = tx - ally.x;
+            let dy = ty - ally.y;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= REVIVE_RANGE {
+                ally.vx = 0.0;
+                ally.vy = 0.0;
+                revive_ticks.push((tid, dt));
+            } else {
+                steer_ally(ally, dx, dy, dist, speed);
+            }
+            continue;
+        }
+
+        // 2. Evade dangerously close monster (and shine flashlight at it)
+        if let Some(&(mx, my)) = monsters.iter().min_by(|a, b| {
+            let da = (a.0 - ally.x).powi(2) + (a.1 - ally.y).powi(2);
+            let db = (b.0 - ally.x).powi(2) + (b.1 - ally.y).powi(2);
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        }) {
+            let dx = ally.x - mx;
+            let dy = ally.y - my;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist < ALLY_EVADE_DIST && dist > 0.001 {
+                steer_ally(ally, dx, dy, dist, speed);
+                ally.aim_angle = (my - ally.y).atan2(mx - ally.x);
+                continue;
+            }
+        }
+
+        // 3. Bank carried loot when full, quota reachable, no ground loot, or extract ping
+        let extract_ping = ping.map_or(false, |p| p.kind == 3);
+        let should_bank = carried_count > 0
+            && (carried_count >= config.max_carry
+                || extract_ping
+                || extraction.banked_value + carried_val >= config.quota_target
+                || extraction.nearest_ground_loot(ally.x, ally.y).is_none());
+
+        if should_bank {
+            if ExtractionState::in_extraction_zone(ally.x, ally.y, config) {
+                extraction.bank_carried(ally.id);
+                ally.vx = 0.0;
+                ally.vy = 0.0;
+            } else {
+                let dx = config.zone_x - ally.x;
+                let dy = config.zone_y - ally.y;
+                let dist = (dx * dx + dy * dy).sqrt().max(0.001);
+                steer_ally(ally, dx, dy, dist, speed);
+            }
+            continue;
+        }
+
+        // 4. Follow help/extract ping
+        if let Some(p) = ping {
+            if p.kind == 0 || p.kind == 3 {
+                let (tx, ty) = if p.kind == 3 {
+                    (config.zone_x, config.zone_y)
+                } else {
+                    (p.x, p.y)
+                };
+                let dx = tx - ally.x;
+                let dy = ty - ally.y;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist > 36.0 {
+                    steer_ally(ally, dx, dy, dist, speed);
+                    continue;
+                }
+            }
+        }
+
+        // 5. Collect nearest ground loot
+        if carried_count < config.max_carry {
+            if let Some((lx, ly)) = extraction.nearest_ground_loot(ally.x, ally.y) {
+                let dx = lx - ally.x;
+                let dy = ly - ally.y;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist <= ALLY_PICKUP_RANGE {
+                    extraction.pickup_nearest(
+                        ally.id,
+                        ally.x,
+                        ally.y,
+                        ALLY_PICKUP_RANGE,
+                        config.max_carry,
+                    );
+                    ally.vx = 0.0;
+                    ally.vy = 0.0;
+                } else {
+                    steer_ally(ally, dx, dy, dist, speed);
+                }
+                continue;
+            }
+        }
+
+        // 6. Follow hero at comfortable spacing
+        if let Some((hx, hy)) = hero_pos {
+            let dx = hx - ally.x;
+            let dy = hy - ally.y;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > 56.0 {
+                steer_ally(ally, dx, dy, dist, speed * 0.85);
+            } else {
+                ally.vx = 0.0;
+                ally.vy = 0.0;
+            }
+        }
     }
 
-    #[test]
-    fn monster_stops_when_inside_attack_range() {
-        let mut entities = vec![
-            Entity::new_hero(1, 100.0, 100.0),
-            Entity::new_monster(2, 120.0, 100.0),
-        ];
+    // Apply ally revive progress
+    for (target_id, step_dt) in revive_ticks {
+        if let Some(target) = entities.iter_mut().find(|e| e.id == target_id && e.downed) {
+            target.revive_progress += step_dt;
+            if target.revive_progress >= config.revive_sec {
+                target.downed = false;
+                target.hp = (target.max_hp * 0.5).max(1.0);
+                target.revive_progress = 0.0;
+            }
+        }
+    }
+}
 
-        update_monster_ai(&mut entities);
-
-        assert_eq!(entities[1].vx, 0.0);
-        assert_eq!(entities[1].vy, 0.0);
-        assert!(entities[1].flip_x);
+fn steer_ally(ally: &mut Entity, dx: f32, dy: f32, dist: f32, speed: f32) {
+    let inv = 1.0 / dist.max(0.001);
+    ally.vx = dx * inv * speed;
+    ally.vy = dy * inv * speed;
+    ally.aim_angle = dy.atan2(dx);
+    if dy.abs() > dx.abs() {
+        ally.facing = if dy < 0.0 { Facing::Up } else { Facing::Down };
+    } else {
+        ally.facing = Facing::Side;
+        if dx.abs() > 1.0 {
+            ally.flip_x = dx < 0.0;
+        }
     }
 }

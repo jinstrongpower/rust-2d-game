@@ -163,11 +163,14 @@ mod tests {
 
         assert!(server.state.entities[0].x > initial_x);
         let acks = server.transport.poll_incoming();
+        let cfg = server.state.config;
+        let expected_count =
+            1 + cfg.ally_bot_count + cfg.monster_count + usize::from(cfg.include_mid_boss);
         assert_eq!(
             acks,
             vec![ServerMessage::TickAck {
                 tick: 1,
-                entity_count: 1 + crate::game::MONSTER_COUNT + crate::game::MID_BOSS_COUNT
+                entity_count: expected_count
             }]
         );
     }

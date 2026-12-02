@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <title>rust-2d-game (WASM + Canvas)</title>
+    <title>DARK QUOTA — Co-op Horror Extraction</title>
     <style>
       * {
         box-sizing: border-box;
@@ -20,136 +20,294 @@
         padding: 0;
         width: 100%;
         height: 100%;
-        background: #0f172a;
+        background: #050811;
         color: #e2e8f0;
         font-family: system-ui, -apple-system, sans-serif;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 10px;
-        padding: 10px 0 env(safe-area-inset-bottom, 12px);
+        gap: 6px;
+        padding: 6px 0 env(safe-area-inset-bottom, 10px);
         overflow: hidden;
       }
+      #top-hud {
+        width: min(96vw, 960px);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 6px 10px;
+        background: rgba(10, 15, 28, 0.92);
+        border: 1px solid #1e293b;
+        border-radius: 8px;
+        font-size: 12px;
+      }
+      .hud-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .pill {
+        background: #0f172a;
+        border: 1px solid #263449;
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+      }
+      .pill.timer { color: #e2e8f0; font-variant-numeric: tabular-nums; }
+      .pill.timer.low { color: #f87171; border-color: #ef4444; animation: pulse 0.8s infinite; }
+      .pill.quota { display: flex; align-items: center; gap: 6px; color: #fde68a; }
+      .quota-bar {
+        width: 54px;
+        height: 6px;
+        background: #1e293b;
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      #hud-quota-fill {
+        height: 100%;
+        width: 0%;
+        background: #f59e0b;
+        transition: width 0.15s ease;
+      }
+      #hud-quota-fill.met { background: #22c55e; }
+      .pill.carried { color: #facc15; }
+      .pill.allies { color: #22d3ee; }
+      .pill.danger {
+        color: #64748b;
+        border-color: #1e293b;
+        font-size: 11px;
+      }
+      .pill.danger.hot {
+        color: #fecaca;
+        background: rgba(153, 27, 27, 0.65);
+        border-color: #ef4444;
+        animation: pulse 0.45s infinite;
+      }
+      .icon-btn {
+        background: #0f172a;
+        color: #cbd5e1;
+        border: 1px solid #334155;
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .icon-btn.muted { color: #f87171; border-color: #7f1d1d; }
       #stage-wrap {
         position: relative;
         width: min(96vw, 960px);
-        max-height: 56dvh;
+        max-height: 54dvh;
         aspect-ratio: 16 / 9;
-        border: 2px solid #334155;
+        border: 2px solid #1e293b;
         border-radius: 10px;
         overflow: hidden;
-        background: #1e293b;
-        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+        background: #050811;
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7);
       }
       canvas {
         display: block;
         width: 100%;
         height: 100%;
         image-rendering: pixelated;
+        cursor: crosshair;
       }
-      #hud {
-        font-size: 12px;
-        color: #94a3b8;
+      #round-overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(3, 6, 14, 0.84);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
         text-align: center;
-        padding: 0 12px;
+        padding: 16px;
+        z-index: 5;
+      }
+      #round-overlay.show { display: flex; }
+      #round-title { font-size: 26px; font-weight: 900; letter-spacing: 0.08em; }
+      #round-title.win { color: #4ade80; text-shadow: 0 0 18px rgba(74, 222, 128, 0.5); }
+      #round-title.lose { color: #f87171; text-shadow: 0 0 18px rgba(248, 113, 113, 0.5); }
+      #round-sub { font-size: 13px; color: #cbd5e1; }
+      #btn-next-round {
+        margin-top: 6px;
+        padding: 10px 22px;
+        border-radius: 8px;
+        border: 1px solid #475569;
+        background: #1e293b;
+        color: #f8fafc;
+        font-size: 14px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+      #btn-next-round:hover { background: #334155; }
+      #hud {
+        font-size: 11px;
+        color: #64748b;
+        text-align: center;
+        padding: 0 10px;
       }
       #touch-controls {
         width: min(96vw, 960px);
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 8px 16px 4px;
+        gap: 8px;
+        padding: 4px 10px;
       }
       .joystick-base {
         position: relative;
-        width: 124px;
-        height: 124px;
+        width: 112px;
+        height: 112px;
+        flex-shrink: 0;
         border-radius: 999px;
-        background: radial-gradient(circle, rgba(30, 41, 59, 0.55) 0%, rgba(15, 23, 42, 0.85) 100%);
-        border: 2px solid rgba(148, 163, 184, 0.35);
-        box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.45);
+        background: radial-gradient(circle, rgba(15, 23, 42, 0.6) 0%, rgba(5, 8, 17, 0.92) 100%);
+        border: 2px solid rgba(148, 163, 184, 0.3);
         display: flex;
         align-items: center;
         justify-content: center;
       }
-      .joystick-base.active {
-        border-color: rgba(56, 189, 248, 0.7);
-      }
+      .joystick-base.active { border-color: rgba(56, 189, 248, 0.75); }
       .joystick-knob {
-        width: 52px;
-        height: 52px;
+        width: 46px;
+        height: 46px;
         border-radius: 999px;
-        background: radial-gradient(circle at 35% 35%, #e2e8f0, #64748b);
-        border: 2px solid rgba(248, 250, 252, 0.65);
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+        background: radial-gradient(circle at 35% 35%, #cbd5e1, #475569);
+        border: 2px solid rgba(248, 250, 252, 0.55);
         pointer-events: none;
         will-change: transform;
-        transition: transform 0.08s ease-out, background 0.08s;
+        transition: transform 0.08s ease-out;
       }
       .joystick-base.active .joystick-knob {
         background: radial-gradient(circle at 35% 35%, #bae6fd, #0284c7);
-        border-color: #e0f2fe;
         transition: none;
       }
+      .mid-pings {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 5px;
+      }
+      .ping-btn {
+        border: 1px solid #334155;
+        border-radius: 8px;
+        background: rgba(15, 23, 42, 0.9);
+        color: #cbd5e1;
+        font-size: 11px;
+        font-weight: 800;
+        padding: 7px 9px;
+      }
+      .ping-btn:active { transform: scale(0.94); background: #1e293b; }
+      .action-cluster {
+        display: grid;
+        grid-template-columns: repeat(3, auto);
+        gap: 6px;
+        align-items: center;
+      }
       .ctrl-btn {
-        border: 1px solid rgba(255, 255, 255, 0.22);
-        border-radius: 12px;
-        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 10px;
+        background: rgba(15, 23, 42, 0.9);
         color: #f8fafc;
-        font-size: 18px;
-        font-weight: 700;
+        font-size: 12px;
+        font-weight: 800;
+        min-width: 52px;
+        height: 42px;
+        padding: 0 8px;
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: background 0.06s, transform 0.06s;
+      }
+      .ctrl-btn.active,
+      .ctrl-btn:active {
+        background: #1d4ed8;
+        border-color: #93c5fd;
+        transform: scale(0.94);
+      }
+      .ctrl-btn.on {
+        border-color: #facc15;
+        color: #fef08a;
       }
       .attack-btn {
-        width: 84px;
-        height: 84px;
+        grid-row: span 2;
+        width: 68px;
+        height: 68px;
         border-radius: 999px;
-        font-size: 18px;
-        letter-spacing: 0.04em;
-        background: linear-gradient(145deg, rgba(239, 68, 68, 0.85), rgba(185, 28, 28, 0.9));
-        border: 2px solid rgba(254, 202, 202, 0.45);
-        box-shadow: 0 6px 18px rgba(239, 68, 68, 0.35);
+        font-size: 15px;
+        background: linear-gradient(145deg, rgba(220, 38, 38, 0.85), rgba(153, 27, 27, 0.92));
+        border: 2px solid rgba(254, 202, 202, 0.4);
       }
-      .attack-btn:active,
-      .attack-btn.active {
-        background: rgba(248, 113, 113, 0.95);
-        color: #fff;
-        transform: scale(0.93);
+      @keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.45; }
       }
-      @media (max-height: 520px) {
-        .joystick-base {
-          width: 98px;
-          height: 98px;
-        }
-        .joystick-knob {
-          width: 42px;
-          height: 42px;
-        }
-        .attack-btn {
-          width: 68px;
-          height: 68px;
-          font-size: 15px;
-        }
+      @media (max-height: 540px) {
+        #hud { display: none; }
+        .joystick-base { width: 88px; height: 88px; }
+        .joystick-knob { width: 38px; height: 38px; }
+        .ctrl-btn { height: 36px; min-width: 46px; font-size: 11px; }
+        .attack-btn { width: 58px; height: 58px; font-size: 13px; }
       }
     </style>
   </head>
   <body>
+    <div id="top-hud">
+      <div class="hud-group">
+        <span class="pill" id="hud-round">R1</span>
+        <span class="pill timer" id="hud-timer">02:00</span>
+        <span class="pill quota">
+          <span id="hud-quota">$0 / $500</span>
+          <span class="quota-bar"><span id="hud-quota-fill"></span></span>
+        </span>
+      </div>
+      <div class="hud-group">
+        <span class="pill carried" id="hud-carried">BAG 0/3 ($0)</span>
+        <span class="pill allies" id="hud-allies">ALLY 2/2</span>
+        <span class="pill danger" id="hud-danger">SAFE</span>
+        <button class="icon-btn" id="btn-mute" type="button" title="Toggle audio (M)">SFX ON</button>
+      </div>
+    </div>
+
     <div id="stage-wrap">
       <canvas id="game-canvas"></canvas>
+      <div id="round-overlay" aria-live="polite">
+        <div id="round-title">EXTRACTION COMPLETE</div>
+        <div id="round-sub">Quota met. Ready for the next sector.</div>
+        <button id="btn-next-round" type="button">Next / Retry</button>
+      </div>
     </div>
-    <div id="hud">WASD / 방향키: 이동 · Space: 공격 · 8방향 조이스틱 지원</div>
+
+    <div id="hud">
+      WASD: 이동 · Shift: 달리기 · Mouse: 조준 · F: 손전등 · E: 줍기/납품/소생 · Q: 던지기 · Space/Click: 공격 · 1/2/3: 핑 · M: 음소거
+    </div>
+
     <div id="touch-controls" aria-label="Mobile touch controls">
       <div class="joystick-base" id="joystick" role="application" aria-label="8-way virtual joystick">
         <div class="joystick-knob" id="joystick-knob"></div>
       </div>
-      <button class="ctrl-btn attack-btn" data-action="attack" aria-label="Attack">
-        ATK
-      </button>
+
+      <div class="mid-pings">
+        <button class="ping-btn" data-ping="1" type="button">1 LOOT</button>
+        <button class="ping-btn" data-ping="2" type="button">2 RUN!</button>
+        <button class="ping-btn" data-ping="0" type="button">3 HELP!</button>
+      </div>
+
+      <div class="action-cluster">
+        <button class="ctrl-btn" data-action="interact" type="button">USE</button>
+        <button class="ctrl-btn" data-action="throw" type="button">THROW</button>
+        <button class="ctrl-btn attack-btn" data-action="attack" type="button">ATK</button>
+        <button class="ctrl-btn on" data-action="flashlight" type="button">LIGHT</button>
+        <button class="ctrl-btn" data-action="sprint" type="button">RUN</button>
+      </div>
     </div>
-    <script type="module" src="./main.js?v=3"></script>
+
+    <script type="module" src="./main.js?v=4"></script>
   </body>
 </html>

@@ -45,5 +45,14 @@ manifest_path.write_text(
 print(f"Asset manifest generated: {manifest_path} ({len(overrides)} private overrides)")
 PY
 
+# Generate build-flags.json (Method A admin gate: enabled only when WITH_ADMIN=1)
+if [ "${WITH_ADMIN:-0}" = "1" ]; then
+  printf '{\n  "adminEnabled": true\n}\n' > "$OUT_DIR/build-flags.json"
+  echo "Build flags generated: $OUT_DIR/build-flags.json (adminEnabled=true)"
+else
+  printf '{\n  "adminEnabled": false\n}\n' > "$OUT_DIR/build-flags.json"
+  echo "Build flags generated: $OUT_DIR/build-flags.json (adminEnabled=false)"
+fi
+
 echo "Build complete: $OUT_DIR/rust_2d_game_core.wasm"
 echo "Run locally with: python3 -m http.server 8080 --directory \"$ROOT_DIR/web\""
