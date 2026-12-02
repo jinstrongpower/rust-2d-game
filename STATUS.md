@@ -1,10 +1,11 @@
 # STATUS.md
 
-- **현재 단계**: 누적 콤보 시스템(`ComboTracker`: 콤보 카운터·랭크 D~S·데미지 배율 최대 2배·유지 게이지·최대 콤보 기록) 구현 및 배포 완료
-- **검증 상태**: `cargo test --manifest-path core/Cargo.toml` 7/7 통과 (경고 없음)
-- **연결 저장소**:
-  - 코드(Public): `jinstrongpower/rust-2d-game` (`main` → GitHub Pages 자동 배포: `https://jinstrongpower.github.io/rust-2d-game/`)
-  - 에셋(Private): `jinstrongpower/rust-2d-game-assets`
+- **현재 단계**: GitHub(`rust-2d-game-assets/raw/`) + Google Drive(`rust-2d-game-raw/`) 양방향 신규 에셋 체크 및 제로 토큰 스프라이트 시트 자동 변환 파이프라인 구축 완료
+- **검증 상태**: `cargo test` 7/7 통과, `pack_sprites.py` GIF 셀프 테스트 통과, `./scripts/check-new-assets.sh` 동작 확인
+- **연결 리소스**:
+  - 코드(Public): `jinstrongpower/rust-2d-game` (라이브: `https://jinstrongpower.github.io/rust-2d-game/`)
+  - 에셋(Private): `jinstrongpower/rust-2d-game-assets` (`raw/<캐릭터>/` 업로드 시 Actions 자동 패킹)
+  - Google Drive 원본 폴더: `rust-2d-game-raw` (`hero/`, `monster/`)
 - **다음 할 일**:
-  1. 휴대폰에서 콤보 카운터·랭크·게이지 및 1·2·3타 타격감 테스트
-  2. 몬스터 AI(추격/공격) 또는 실제 스프라이트 교체 진행
+  1. 휴대폰에서 Drive(`rust-2d-game-raw/hero/`) 또는 GitHub(`raw/hero/`)에 첫 GIF/MP4 업로드 후 자동 변환 확인
+  2. 몬스터 AI(추격/공격) 또는 5방향 이동/렌더링 확장

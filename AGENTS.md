@@ -65,6 +65,7 @@
 - `web/assets/`: 공개 저장소(`rust-2d-game`)에 포함되는 **더미(플레이스홀더) 에셋**만 유지합니다.
 - `web/assets-private/`: `.gitignore`로 차단된 **실제 게임 에셋** 폴더이며, 별도 비공개 저장소(`jinstrongpower/rust-2d-game-assets`)와 `./scripts/sync-assets.sh`로 동기화합니다.
 - 유료·상용 에셋이나 미공개 아트는 절대 `web/assets/`에 커밋하지 않습니다.
+- **제로 토큰 스프라이트 파이프라인**: 새 원본(GIF/MP4/PNG)은 GitHub `rust-2d-game-assets/raw/<캐릭터>/` 또는 Google Drive `rust-2d-game-raw/<캐릭터>/`에 올리며, `./scripts/check-new-assets.sh`로 두 곳의 신규 파일을 자동 체크·변환한다(이미지를 대화창 비전으로 읽지 않음).
 - `./scripts/build.sh`가 `web/pkg/assets-manifest.json`을 생성하고, `web/renderer.js`의 `AssetResolver`가 `assets-private/`에 존재하는 파일은 우선 로드하고 없는 파일은 `assets/`(더미)로 자동 폴백합니다.
 
 ### 6) 개발 속도 및 코드 스타일
