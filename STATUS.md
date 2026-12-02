@@ -1,6 +1,6 @@
 # STATUS.md
 
-- **현재 단계**: Hero 4방향 걷기·3타 콤보 공격(13행 키 통일 시트) 적용 + 하단 분리형 가상 8방향 버튼 패드(탭·슬라이드·멀티터치 공격 지원) UI 개선 완료
+- **현재 단계**: Hero 4방향 걷기·3타 콤보 공격(13행 키 통일 시트) 적용 + 하단 분리형 원형 8방향 가상 조이스틱(원버튼 스틱 + 멀티터치 공격) UI 완료
 - **검증 상태**: `cargo test` 8/8 통과, `node --check web/main.js` 통과, GitHub Pages 배포 완료
 - **연결 리소스**:
   - 코드(Public): `jinstrongpower/rust-2d-game` (라이브: `https://jinstrongpower.github.io/rust-2d-game/`)

@@ -53,66 +53,69 @@ function setupInput(onInteract) {
     keys.delete(e.code);
   });
 
-  const dpad = document.getElementById("dpad-8");
-  const dirButtons = new Map();
-  document.querySelectorAll("[data-dir]").forEach((btn) => {
-    dirButtons.set(btn.dataset.dir, btn);
-  });
+  const joystick = document.getElementById("joystick");
+  const knob = document.getElementById("joystick-knob");
+  const SECTORS = [
+    "right",
+    "down-right",
+    "down",
+    "down-left",
+    "left",
+    "up-left",
+    "up",
+    "up-right",
+  ];
 
-  const setPadDir = (nextDir) => {
-    if (padDir === nextDir) return;
-    if (padDir && dirButtons.has(padDir)) {
-      dirButtons.get(padDir).classList.remove("active");
-    }
-    padDir = nextDir;
-    if (padDir && dirButtons.has(padDir)) {
-      dirButtons.get(padDir).classList.add("active");
-    }
-  };
-
-  const resolvePadDir = (clientX, clientY) => {
-    if (!dpad) return null;
-    const rect = dpad.getBoundingClientRect();
+  const updateJoystick = (clientX, clientY) => {
+    if (!joystick || !knob) return;
+    const rect = joystick.getBoundingClientRect();
+    const maxRadius = rect.width * 0.3;
     const dx = clientX - (rect.left + rect.width * 0.5);
     const dy = clientY - (rect.top + rect.height * 0.5);
-    if (Math.hypot(dx, dy) < 14) return null;
-    const angle = Math.atan2(dy, dx); // -PI..PI, 0 = right
-    const sector = Math.round(angle / (Math.PI / 4));
-    switch ((sector + 8) % 8) {
-      case 0: return "right";
-      case 1: return "down-right";
-      case 2: return "down";
-      case 3: return "down-left";
-      case 4: return "left";
-      case 5: return "up-left";
-      case 6: return "up";
-      case 7: return "up-right";
-      default: return null;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist < 10) {
+      padDir = null;
+      knob.style.transform = "translate3d(0, 0, 0)";
+      return;
     }
+
+    const angle = Math.atan2(dy, dx);
+    const sector = (Math.round(angle / (Math.PI / 4)) + 8) % 8;
+    padDir = SECTORS[sector];
+
+    const clamped = Math.min(dist, maxRadius);
+    const kx = Math.cos(angle) * clamped;
+    const ky = Math.sin(angle) * clamped;
+    knob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
   };
 
-  if (dpad) {
-    dpad.addEventListener("pointerdown", (ev) => {
+  if (joystick) {
+    joystick.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
       onInteract();
       padPointerId = ev.pointerId;
-      dpad.setPointerCapture(ev.pointerId);
-      const directDir = ev.target?.closest?.("[data-dir]")?.dataset?.dir || null;
-      setPadDir(directDir || resolvePadDir(ev.clientX, ev.clientY));
+      joystick.setPointerCapture(ev.pointerId);
+      joystick.classList.add("active");
+      updateJoystick(ev.clientX, ev.clientY);
     });
-    dpad.addEventListener("pointermove", (ev) => {
+    joystick.addEventListener("pointermove", (ev) => {
       if (ev.pointerId !== padPointerId) return;
       ev.preventDefault();
-      setPadDir(resolvePadDir(ev.clientX, ev.clientY));
+      updateJoystick(ev.clientX, ev.clientY);
     });
-    const endPad = (ev) => {
+    const endJoy = (ev) => {
       if (ev.pointerId !== padPointerId) return;
       ev.preventDefault();
       padPointerId = null;
-      setPadDir(null);
+      padDir = null;
+      joystick.classList.remove("active");
+      if (knob) {
+        knob.style.transform = "translate3d(0, 0, 0)";
+      }
     };
-    dpad.addEventListener("pointerup", endPad);
-    dpad.addEventListener("pointercancel", endPad);
+    joystick.addEventListener("pointerup", endJoy);
+    joystick.addEventListener("pointercancel", endJoy);
   }
 
   const attackBtn = document.querySelector('[data-action="attack"]');
