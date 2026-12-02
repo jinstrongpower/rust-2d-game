@@ -29,6 +29,37 @@ jobs:
       - name: Run headless core tests
         run: cargo test --manifest-path core/Cargo.toml
 
+      - name: Fetch packed runtime assets (optional, excludes raw/)
+        env:
+          PRIVATE_ASSETS_TOKEN: ${{ secrets.PRIVATE_ASSETS_TOKEN }}
+        run: |
+          if [ -z "${PRIVATE_ASSETS_TOKEN:-}" ]; then
+            echo "PRIVATE_ASSETS_TOKEN not set; deploying with public placeholder assets."
+            exit 0
+          fi
+          TMP_ASSETS="$(mktemp -d)"
+          trap 'rm -rf "$TMP_ASSETS"' EXIT
+          git clone --depth 1 "https://x-access-token:${PRIVATE_ASSETS_TOKEN}@github.com/jinstrongpower/rust-2d-game-assets.git" "$TMP_ASSETS"
+          mkdir -p web/assets-private
+          python3 - "$TMP_ASSETS" "web/assets-private" <<'PY'
+          import pathlib, shutil, sys
+          src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          copied = 0
+          for p in sorted(src.rglob("*")):
+              if not p.is_file():
+                  continue
+              rel = p.relative_to(src)
+              if any(part.startswith(".") for part in rel.parts):
+                  continue
+              if rel.parts[0] in {"raw", "scripts"} or rel.name == "README.md":
+                  continue
+              target = dst / rel
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(p, target)
+              copied += 1
+          print(f"Copied {copied} packed runtime asset(s) to web/assets-private (raw/ excluded).")
+          PY
+
       - name: Build WASM and asset manifest
         run: ./scripts/build.sh
 

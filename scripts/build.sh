@@ -31,8 +31,10 @@ if private_dir.is_dir():
         if not path.is_file():
             continue
         rel = path.relative_to(private_dir)
-        # Skip git metadata and documentation files
-        if ".git" in rel.parts or rel.name in {"README.md", ".gitignore", ".gitkeep"}:
+        # Skip hidden files/dirs (.git, .github, .pack_state.json), raw sources, scripts, and docs
+        if any(part.startswith(".") for part in rel.parts):
+            continue
+        if rel.parts[0] in {"raw", "scripts"} or rel.name == "README.md":
             continue
         overrides.append(rel.as_posix())
 
