@@ -1,0 +1,93 @@
+# AGENTS.md — rust-2d-game
+
+이 저장소는 **Rust WASM 코어(Headless) + HTML5 Canvas** 기반의 2D 게임 프로젝트입니다.
+모바일·PC 브라우저에서 설치 없이 즉시 실행되며, 추후 동일한 Rust 코어를 실제 멀티플레이 서버 바이너리로 재사용할 수 있도록 설계합니다.
+
+---
+
+## 1. 핵심 아키텍처 원칙 (절대 준수)
+
+### 1) 역할 분리 (Headless Core vs Canvas Frontend)
+- **`core/` (Rust — WASM & 서버 공용, Headless)**
+  - 게임 상태(`GameState`), 이동, 물리/충돌, 판정, AI, 게임플레이용 애니메이션 타이머/프레임 계산, 로컬 더미 서버 로직을 담당합니다.
+  - **절대 원칙**: 이미지(PNG), Canvas, DOM, 픽셀 데이터를 절대 직접 다루지 않습니다. 오직 상태와 숫자 ID(`sprite_id`, `anim_id`, `frame_idx`)만 관리합니다.
+- **`web/` (HTML5 Canvas — JS/TS 프론트엔드)**
+  - 스프라이트 시트 로딩/디코딩, `drawImage()` 렌더링, UI, 모바일 터치 조작, 오디오 재생을 전담합니다.
+
+### 2) 클라이언트 내장 더미 서버 (Transport 추상화)
+- 별도 서버 호스팅 없이 독립 실행되도록 클라이언트 내부의 **로컬/인메모리 더미 서버**(`DummyServer`)를 우선 사용합니다.
+- 네트워크 통신 계층은 `Transport` 트레잇/인터페이스로 추상화합니다:
+  - 개발·싱글/봇전·데모: `LocalDummyTransport` (인메모리, 지연/패킷 드롭 시뮬레이션 지원)
+  - 실제 멀티플레이 전환 시: `WebSocketTransport` 어댑터로 교체
+- 서버 없이 웹 멀티 탭 테스트가 필요할 경우 `Web Worker` + `BroadcastChannel`을 활용합니다.
+
+### 3) Rust ↔ JS(Canvas) 데이터 전달 (Zero-Copy)
+- 매 프레임 JSON 직렬화를 금지합니다(모바일 GC 끊김 방지).
+- **WASM 선형 메모리(`Float32Array`) 공유 버퍼**를 통해 Zero-Copy로 렌더 데이터를 전달합니다.
+- 기본 엔티티 렌더 레코드 포맷 (엔티티당 `f32` 6개, 필요시 확장):
+  ```text
+  [sprite_id, anim_id, frame_idx, x, y, flip_x]
+  ```
+- JS 측은 `new Float32Array(wasm.memory.buffer, ptr, len)`으로 복사 없이 읽어 렌더링 루프를 실행합니다.
+
+### 4) 캐릭터 스프라이트 시트 파이프라인
+- **초기 규격**: 고정 그리드 방식(`32x32` 또는 `64x64` 셀, `행(Row) = 동작`, `열(Col) = 프레임`) + 메타데이터 JSON(`web/assets/hero.json`). 규모가 커지면 Aseprite + TexturePacker 아틀라스로 전환합니다.
+- **타이밍 제어 기준**:
+  - 공격 판정·무적 시간 등 게임플레이에 영향을 주는 동작: Rust 코어가 `anim_id`와 `frame_idx`를 계산합니다.
+  - 단순 시각 연출(배경·파티클 등): JS/Canvas 측에서 독립 재생합니다.
+- **모바일 Canvas 최적화 필수 사항**:
+  - `createImageBitmap()`으로 사전 디코딩하여 프레임 드롭을 방지합니다.
+  - 좌우 반전은 별도 이미지 없이 `ctx.scale(-1, 1)`로 처리합니다.
+  - 픽셀아트 선명도를 위해 `ctx.imageSmoothingEnabled = false` 및 `window.devicePixelRatio` 보정을 적용합니다.
+
+### 5) 개발 속도 및 코드 스타일
+- **단순 구조 우선**: 초기 프로토타입에서는 복잡한 ECS 대신 `struct GameState` + `Vec<Entity>` 구조를 우선 사용합니다.
+- **데이터 주도 설계**: 밸런스 수치(속도, 체력, 웨이브)와 맵 데이터는 `web/data/`의 JSON/TOML 등 외부 파일로 분리해 재컴파일 없이 튜닝합니다.
+- **Cargo 개발 프로필 최적화**: `core/Cargo.toml`의 `[profile.dev.package."*"] opt-level = 3` 설정을 유지합니다.
+
+---
+
+## 2. 프로젝트 구조
+
+```text
+rust-2d-game/
+├── AGENTS.md               # 에이전트/개발자용 아키텍처 및 규칙 문서
+├── core/                   # Rust (WASM & 추후 서버 공용, Headless)
+│   ├── Cargo.toml
+│   └── src/
+│       ├── lib.rs          # WASM 진입점 + Float32Array 렌더 버퍼 노출
+│       ├── game.rs         # 게임 상태, 이동, 충돌, 애니메이션 타이머
+│       └── dummy_server.rs # 로컬 더미 서버 (Transport 추상화)
+├── web/                    # HTML5 Canvas 프론트엔드 (모바일 터치 포함)
+│   ├── index.html
+│   ├── main.js             # WASM 로드, 게임 루프, 입력 처리
+│   ├── renderer.js         # 스프라이트 시트 로더 & drawImage 처리
+│   ├── data/
+│   │   └── config.json     # 데이터 주도 밸런스/월드 설정
+│   └── assets/
+│       ├── hero.png        # 32x32 고정 그리드 스프라이트 시트
+│       └── hero.json       # 애니메이션 메타데이터
+└── scripts/
+    └── build.sh            # Rust→WASM 빌드 + 산출물 복사 자동화
+```
+
+---
+
+## 3. 빌드 및 테스트 명령어
+
+```bash
+# 1. Rust Headless 코어 단위 테스트 (네이티브)
+cargo test --manifest-path core/Cargo.toml
+
+# 2. WASM 타겟 빌드 및 web/pkg/ 복사
+./scripts/build.sh
+
+# 3. 로컬 정적 서버로 실행 (예시)
+python3 -m http.server 8080 --directory web
+```
+
+---
+
+## 4. 문서 확장 규칙
+
+- 프로젝트 스펙이 커지면 이 파일(`AGENTS.md`)에는 핵심 원칙과 목차만 유지하고, 세부 설계 문서는 `docs/`(예: `docs/sprite_pipeline.md`, `docs/dummy_server.md`, `docs/game_design.md`)로 분리하여 점진적으로 로딩할 수 있도록 관리합니다.

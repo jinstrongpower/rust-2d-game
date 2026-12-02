@@ -1,0 +1,13 @@
+# Rust build artifacts
+core/target/
+**/target/
+
+# Built WASM artifacts copied into web
+web/pkg/
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/

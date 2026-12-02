@@ -1,0 +1,17 @@
+[package]
+name = "rust-2d-game-core"
+version = "0.1.0"
+edition = "2021"
+description = "Headless Rust WASM core for 2D game (reusable for future multiplayer server)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = "s"
+lto = true
