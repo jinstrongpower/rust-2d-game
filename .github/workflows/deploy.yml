@@ -31,17 +31,25 @@ jobs:
 
       - name: Fetch packed runtime assets (optional, excludes raw/)
         env:
+          PRIVATE_ASSETS_SSH_KEY: ${{ secrets.PRIVATE_ASSETS_SSH_KEY }}
           PRIVATE_ASSETS_TOKEN: ${{ secrets.PRIVATE_ASSETS_TOKEN }}
         run: |
-          if [ -z "${PRIVATE_ASSETS_TOKEN:-}" ]; then
-            echo "PRIVATE_ASSETS_TOKEN not set; deploying with public placeholder assets."
-            exit 0
-          fi
           TMP_ASSETS="$(mktemp -d)"
           trap 'rm -rf "$TMP_ASSETS"' EXIT
-          git clone --depth 1 "https://x-access-token:${PRIVATE_ASSETS_TOKEN}@github.com/jinstrongpower/rust-2d-game-assets.git" "$TMP_ASSETS"
+          if [ -n "${PRIVATE_ASSETS_SSH_KEY:-}" ]; then
+            KEY_FILE="$TMP_ASSETS/.deploy_key"
+            printf '%s\n' "$PRIVATE_ASSETS_SSH_KEY" > "$KEY_FILE"
+            chmod 600 "$KEY_FILE"
+            GIT_SSH_COMMAND="ssh -i $KEY_FILE -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+              git clone --depth 1 "git@github.com:jinstrongpower/rust-2d-game-assets.git" "$TMP_ASSETS/repo"
+          elif [ -n "${PRIVATE_ASSETS_TOKEN:-}" ]; then
+            git clone --depth 1 "https://x-access-token:${PRIVATE_ASSETS_TOKEN}@github.com/jinstrongpower/rust-2d-game-assets.git" "$TMP_ASSETS/repo"
+          else
+            echo "No private asset credentials set; deploying with public placeholder assets."
+            exit 0
+          fi
           mkdir -p web/assets-private
-          python3 - "$TMP_ASSETS" "web/assets-private" <<'PY'
+          python3 - "$TMP_ASSETS/repo" "web/assets-private" <<'PY'
           import pathlib, shutil, sys
           src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
           copied = 0
