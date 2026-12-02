@@ -70,8 +70,9 @@ export class HitFxManager {
     });
 
     this.comboText =
-      comboStep === 1 ? "1 HIT" : comboStep === 2 ? "2 HIT!" : "3 HIT FINISHER!!";
-    this.comboTimer = 0.85;
+      comboStep === 1 ? "1ST SLASH" : comboStep === 2 ? "2ND UPPER!" : "3RD FINISHER!!";
+    this.comboTimer = 0.7;
+    this.comboPop = 1.0;
 
     this.playHitSound(comboStep);
   }
@@ -138,9 +139,12 @@ export class HitFxManager {
     if (this.comboTimer > 0) {
       this.comboTimer = Math.max(0, this.comboTimer - dt);
     }
+    if (this.comboPop > 0) {
+      this.comboPop = Math.max(0, this.comboPop - dt * 5.5);
+    }
   }
 
-  render(ctx, worldWidth) {
+  render(ctx, worldWidth, combo = null) {
     for (const r of this.rings) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, r.life / r.maxLife);
@@ -175,14 +179,72 @@ export class HitFxManager {
 
     if (this.comboTimer > 0 && this.comboText) {
       ctx.globalAlpha = Math.min(1, this.comboTimer * 2);
-      ctx.font = "900 18px system-ui, sans-serif";
+      ctx.font = "900 15px system-ui, sans-serif";
       ctx.strokeStyle = "#0f172a";
       ctx.lineWidth = 4;
       const cx = worldWidth * 0.5;
-      const cy = 34;
+      const cy = 28;
       ctx.strokeText(this.comboText, cx, cy);
-      ctx.fillStyle = this.comboText.includes("3") ? "#facc15" : "#38bdf8";
+      ctx.fillStyle = this.comboText.includes("3RD") ? "#facc15" : "#38bdf8";
       ctx.fillText(this.comboText, cx, cy);
+    }
+
+    // Top-right arcade Combo HUD (count, rank badge, decay bar, max combo)
+    if (combo) {
+      const rightX = worldWidth - 18;
+      if (combo.max > 0) {
+        ctx.textAlign = "right";
+        ctx.globalAlpha = 0.8;
+        ctx.font = "700 10px system-ui, sans-serif";
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(`MAX ${combo.max}`, rightX, 16);
+      }
+
+      if (combo.count > 0) {
+        const rank =
+          combo.count >= 30
+            ? { label: "S", color: "#facc15" }
+            : combo.count >= 20
+            ? { label: "A", color: "#f43f5e" }
+            : combo.count >= 10
+            ? { label: "B", color: "#f97316" }
+            : combo.count >= 5
+            ? { label: "C", color: "#38bdf8" }
+            : { label: "D", color: "#e2e8f0" };
+
+        const scale = 1 + (this.comboPop || 0) * 0.28;
+        ctx.save();
+        ctx.translate(rightX, 42);
+        ctx.scale(scale, scale);
+        ctx.textAlign = "right";
+        ctx.globalAlpha = 1;
+        ctx.font = "900 26px system-ui, sans-serif";
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 4;
+        const label = `${combo.count} COMBO`;
+        ctx.strokeText(label, 0, 0);
+        ctx.fillStyle = rank.color;
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
+
+        // Rank & damage bonus sublabel
+        const bonusPct = Math.min(100, (combo.count - 1) * 5);
+        ctx.textAlign = "right";
+        ctx.globalAlpha = 0.95;
+        ctx.font = "800 11px system-ui, sans-serif";
+        ctx.fillStyle = rank.color;
+        ctx.fillText(`RANK ${rank.label}  +${bonusPct}% DMG`, rightX, 62);
+
+        // Shrinking combo timer bar
+        const barW = 112;
+        const barH = 5;
+        const bx = rightX - barW;
+        const by = 71;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+        ctx.fillStyle = combo.ratio > 0.3 ? rank.color : "#ef4444";
+        ctx.fillRect(bx, by, Math.round(barW * combo.ratio), barH);
+      }
     }
     ctx.restore();
   }

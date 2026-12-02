@@ -145,7 +145,13 @@ async function bootstrap() {
       const len = wasm.render_buffer_len();
       const renderBuffer = new Float32Array(wasm.memory.buffer, ptr, len);
 
-      renderer.render(renderBuffer, stride, wasm.camera_shake(), fx);
+      const combo = {
+        count: wasm.combo_count(),
+        max: wasm.combo_max(),
+        ratio: wasm.combo_timer_ratio(),
+      };
+
+      renderer.render(renderBuffer, stride, wasm.camera_shake(), fx, combo);
       requestAnimationFrame(frame);
     }
 

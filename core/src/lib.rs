@@ -126,6 +126,24 @@ pub extern "C" fn hit_fx_damage() -> f32 {
     guard.server.state.last_hit_fx.damage
 }
 
+#[no_mangle]
+pub extern "C" fn combo_count() -> u32 {
+    let guard = engine().lock().expect("engine mutex poisoned");
+    guard.server.state.combo.count
+}
+
+#[no_mangle]
+pub extern "C" fn combo_max() -> u32 {
+    let guard = engine().lock().expect("engine mutex poisoned");
+    guard.server.state.combo.max_count
+}
+
+#[no_mangle]
+pub extern "C" fn combo_timer_ratio() -> f32 {
+    let guard = engine().lock().expect("engine mutex poisoned");
+    guard.server.state.combo.timer_ratio()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
