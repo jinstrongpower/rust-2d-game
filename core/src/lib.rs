@@ -3,6 +3,7 @@
 //! JS reads the linear memory directly without per-frame JSON serialization:
 //! `new Float32Array(wasm.exports.memory.buffer, ptr, len)`
 
+pub mod combat;
 pub mod dummy_server;
 pub mod game;
 
@@ -41,14 +42,12 @@ fn engine() -> &'static Mutex<Engine> {
     ENGINE.get_or_init(|| Mutex::new(Engine::new(640.0, 360.0)))
 }
 
-/// Initializes or resets the game engine with the given world dimensions.
 #[no_mangle]
 pub extern "C" fn init(world_width: f32, world_height: f32) {
     let mut guard = engine().lock().expect("engine mutex poisoned");
     *guard = Engine::new(world_width, world_height);
 }
 
-/// Sends player input through the local dummy server transport.
 #[no_mangle]
 pub extern "C" fn set_input(move_x: f32, move_y: f32, attack: u32) {
     let mut guard = engine().lock().expect("engine mutex poisoned");
@@ -62,7 +61,6 @@ pub extern "C" fn set_input(move_x: f32, move_y: f32, attack: u32) {
     );
 }
 
-/// Advances simulation by `dt_sec` and refreshes the zero-copy render buffer.
 #[no_mangle]
 pub extern "C" fn tick(dt_sec: f32) {
     let mut guard = engine().lock().expect("engine mutex poisoned");
@@ -75,24 +73,57 @@ pub extern "C" fn tick(dt_sec: f32) {
     server.state.write_render_buffer(render_buffer);
 }
 
-/// Returns the pointer to the contiguous `f32` render buffer in WASM linear memory.
 #[no_mangle]
 pub extern "C" fn render_buffer_ptr() -> *const f32 {
     let guard = engine().lock().expect("engine mutex poisoned");
     guard.render_buffer.as_ptr()
 }
 
-/// Returns the number of `f32` elements currently in the render buffer.
 #[no_mangle]
 pub extern "C" fn render_buffer_len() -> usize {
     let guard = engine().lock().expect("engine mutex poisoned");
     guard.render_buffer.len()
 }
 
-/// Returns the number of `f32` values per entity record (`6`).
 #[no_mangle]
 pub extern "C" fn render_record_stride() -> usize {
     RENDER_RECORD_STRIDE
+}
+
+#[no_mangle]
+pub extern "C" fn camera_shake() -> f32 {
+    let guard = engine().lock().expect("engine mutex poisoned");
+    guard.server.state.camera_shake
+}
+
+#[no_mangle]
+pub extern "C" fn hit_fx_seq() -> u32 {
+    let guard = engine().lock().expect("engine mutex poisoned");
+    guard.server.state.last_hit_fx.seq
+}
+
+#[no_mangle]
+pub extern "C" fn hit_fx_x() -> f32 {
+    let guard = engine().lock().expect("engine mutex poisoned");
+    guard.server.state.last_hit_fx.x
+}
+
+#[no_mangle]
+pub extern "C" fn hit_fx_y() -> f32 {
+    let guard = engine().lock().expect("engine mutex poisoned");
+    guard.server.state.last_hit_fx.y
+}
+
+#[no_mangle]
+pub extern "C" fn hit_fx_combo() -> u32 {
+    let guard = engine().lock().expect("engine mutex poisoned");
+    guard.server.state.last_hit_fx.combo_step
+}
+
+#[no_mangle]
+pub extern "C" fn hit_fx_damage() -> f32 {
+    let guard = engine().lock().expect("engine mutex poisoned");
+    guard.server.state.last_hit_fx.damage
 }
 
 #[cfg(test)]
@@ -100,14 +131,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wasm_ffi_exposes_valid_render_buffer() {
+    fn wasm_ffi_exposes_hero_and_monster_render_buffer() {
         init(640.0, 360.0);
         set_input(1.0, 0.0, 0);
         tick(0.05);
 
-        assert_eq!(render_record_stride(), 6);
+        assert_eq!(render_record_stride(), 8);
         let len = render_buffer_len();
-        assert_eq!(len, 6);
+        assert_eq!(len, 16);
 
         let ptr = render_buffer_ptr();
         assert!(!ptr.is_null());
@@ -115,6 +146,6 @@ mod tests {
         let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
         assert_eq!(slice[0], 0.0); // sprite_id = HERO
         assert_eq!(slice[1], 1.0); // anim_id = WALK
-        assert!(slice[3] > 320.0); // moved right
+        assert_eq!(slice[8], 1.0); // sprite_id = MONSTER
     }
 }

@@ -94,7 +94,7 @@ export class CanvasRenderer {
     this.ctx.imageSmoothingEnabled = false;
   }
 
-  render(renderBuffer, stride) {
+  render(renderBuffer, stride, cameraShake = 0, fx = null) {
     const ctx = this.ctx;
     const scaleX = this.canvas.width / this.worldWidth;
     const scaleY = this.canvas.height / this.worldHeight;
@@ -103,9 +103,15 @@ export class CanvasRenderer {
     ctx.imageSmoothingEnabled = false;
     ctx.scale(scaleX, scaleY);
 
+    if (cameraShake > 0.01) {
+      const ox = (Math.random() - 0.5) * 2 * cameraShake;
+      const oy = (Math.random() - 0.5) * 2 * cameraShake;
+      ctx.translate(ox, oy);
+    }
+
     // Background grid
     ctx.fillStyle = "#1e293b";
-    ctx.fillRect(0, 0, this.worldWidth, this.worldHeight);
+    ctx.fillRect(-16, -16, this.worldWidth + 32, this.worldHeight + 32);
     ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
     ctx.lineWidth = 1;
     for (let gx = 0; gx <= this.worldWidth; gx += 32) {
@@ -122,6 +128,7 @@ export class CanvasRenderer {
     }
 
     // Zero-copy entity rendering loop
+    // Record: [sprite_id, anim_id, frame_idx, x, y, flip_x, hit_flash, hp_ratio]
     for (let i = 0; i + stride <= renderBuffer.length; i += stride) {
       const spriteId = renderBuffer[i] | 0;
       const animId = renderBuffer[i + 1] | 0;
@@ -129,6 +136,8 @@ export class CanvasRenderer {
       const x = renderBuffer[i + 3];
       const y = renderBuffer[i + 4];
       const flipX = renderBuffer[i + 5] >= 0.5;
+      const hitFlash = stride >= 7 ? renderBuffer[i + 6] : 0;
+      const hpRatio = stride >= 8 ? renderBuffer[i + 7] : 1;
 
       const sheet = this.sheets.get(spriteId);
       if (!sheet) {
@@ -145,6 +154,9 @@ export class CanvasRenderer {
       if (flipX) {
         ctx.scale(-1, 1);
       }
+      if (hitFlash > 0.05) {
+        ctx.filter = `brightness(${1 + hitFlash * 3.5})`;
+      }
       ctx.drawImage(
         sheet.bitmap,
         sx,
@@ -157,6 +169,22 @@ export class CanvasRenderer {
         dh
       );
       ctx.restore();
+
+      // Monster HP bar
+      if (spriteId === 1) {
+        const barW = 44;
+        const barH = 5;
+        const bx = Math.round(x - barW * 0.5);
+        const by = Math.round(y - dh * 0.5 - 8);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+        ctx.fillStyle = hpRatio > 0.35 ? "#22c55e" : "#ef4444";
+        ctx.fillRect(bx, by, Math.round(barW * hpRatio), barH);
+      }
+    }
+
+    if (fx) {
+      fx.render(ctx, this.worldWidth);
     }
 
     ctx.restore();
