@@ -4,20 +4,10 @@
   "cellWidth": 32,
   "cellHeight": 32,
   "animations": {
-    "idle": {
-      "row": 0,
-      "frames": 4,
-      "fps": 4
-    },
-    "walk": {
-      "row": 1,
-      "frames": 4,
-      "fps": 8
-    },
-    "attack": {
-      "row": 2,
-      "frames": 4,
-      "fps": 12
-    }
+    "idle": { "row": 0, "frames": 4, "fps": 4 },
+    "walk": { "row": 1, "frames": 4, "fps": 8 },
+    "attack1": { "row": 2, "frames": 4, "fps": 14 },
+    "attack2": { "row": 3, "frames": 4, "fps": 14 },
+    "attack3": { "row": 4, "frames": 4, "fps": 10 }
   }
 }

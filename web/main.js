@@ -1,8 +1,10 @@
+import { HitFxManager } from "./fx.js";
 import { AssetResolver, CanvasRenderer, SpriteSheet } from "./renderer.js";
 
 const WASM_URL = "./pkg/rust_2d_game_core.wasm";
 const CONFIG_URL = "./data/config.json";
 const HERO_META_PATH = "hero.json";
+const MONSTER_META_PATH = "monster.json";
 
 async function loadWasm(url) {
   if (WebAssembly.instantiateStreaming) {
@@ -22,14 +24,15 @@ async function loadWasm(url) {
   return instance.exports;
 }
 
-function setupInput() {
+function setupInput(onInteract) {
   const keys = new Set();
   const touchDirs = { up: false, down: false, left: false, right: false };
   let attackQueued = false;
 
   window.addEventListener("keydown", (e) => {
+    onInteract();
     keys.add(e.code);
-    if (e.code === "Space") {
+    if (e.code === "Space" && !e.repeat) {
       attackQueued = true;
       e.preventDefault();
     }
@@ -43,6 +46,7 @@ function setupInput() {
     const dir = btn.dataset.dir;
     const press = (ev) => {
       ev.preventDefault();
+      onInteract();
       touchDirs[dir] = true;
       btn.classList.add("active");
     };
@@ -61,6 +65,7 @@ function setupInput() {
   if (attackBtn) {
     attackBtn.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
+      onInteract();
       attackQueued = true;
       attackBtn.classList.add("active");
     });
@@ -93,7 +98,10 @@ async function bootstrap() {
       loadWasm(WASM_URL),
       AssetResolver.load(),
     ]);
-    const heroSheet = await SpriteSheet.load(HERO_META_PATH, assetResolver);
+    const [heroSheet, monsterSheet] = await Promise.all([
+      SpriteSheet.load(HERO_META_PATH, assetResolver),
+      SpriteSheet.load(MONSTER_META_PATH, assetResolver),
+    ]);
 
     const worldW = config.world.width;
     const worldH = config.world.height;
@@ -103,10 +111,13 @@ async function bootstrap() {
     const canvas = document.getElementById("game-canvas");
     const renderer = new CanvasRenderer(canvas, worldW, worldH);
     renderer.registerSheet(0, heroSheet);
+    renderer.registerSheet(1, monsterSheet);
 
-    const input = setupInput();
+    const fx = new HitFxManager();
+    const input = setupInput(() => fx.unlockAudio());
     const stride = wasm.render_record_stride();
 
+    let lastHitSeq = wasm.hit_fx_seq();
     let lastTime = performance.now();
 
     function frame(now) {
@@ -117,12 +128,24 @@ async function bootstrap() {
       wasm.set_input(mx, my, attack);
       wasm.tick(dtSec);
 
+      const seq = wasm.hit_fx_seq();
+      if (seq !== lastHitSeq) {
+        lastHitSeq = seq;
+        fx.spawnHit(
+          wasm.hit_fx_x(),
+          wasm.hit_fx_y(),
+          wasm.hit_fx_combo(),
+          wasm.hit_fx_damage()
+        );
+      }
+      fx.update(dtSec);
+
       // Zero-copy view directly over WASM linear memory
       const ptr = wasm.render_buffer_ptr();
       const len = wasm.render_buffer_len();
       const renderBuffer = new Float32Array(wasm.memory.buffer, ptr, len);
 
-      renderer.render(renderBuffer, stride);
+      renderer.render(renderBuffer, stride, wasm.camera_shake(), fx);
       requestAnimationFrame(frame);
     }
 
