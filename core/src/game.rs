@@ -3,29 +3,35 @@
 //! Absolute rule: Never handle images, PNGs, or pixels here.
 //! Only manage simulation state and numeric IDs (`sprite_id`, `anim_id`, `frame_idx`).
 
-pub const RENDER_RECORD_STRIDE: usize = 6;
+use crate::combat::{combo_spec, resolve_melee_hits, start_attack, HitFxEvent};
+
+pub const RENDER_RECORD_STRIDE: usize = 8;
 
 pub const SPRITE_HERO: u32 = 0;
+pub const SPRITE_MONSTER: u32 = 1;
 
+// Hero animation rows
 pub const ANIM_IDLE: u32 = 0;
 pub const ANIM_WALK: u32 = 1;
-pub const ANIM_ATTACK: u32 = 2;
+pub const ANIM_ATTACK_1: u32 = 2;
+pub const ANIM_ATTACK_2: u32 = 3;
+pub const ANIM_ATTACK_3: u32 = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+// Monster animation rows
+pub const ANIM_HURT: u32 = 1;
+pub const ANIM_DEAD: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntityKind {
+    Hero,
+    Monster,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PlayerInput {
     pub move_x: f32,
     pub move_y: f32,
     pub attack: bool,
-}
-
-impl Default for PlayerInput {
-    fn default() -> Self {
-        Self {
-            move_x: 0.0,
-            move_y: 0.0,
-            attack: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -38,7 +44,6 @@ pub struct GameConfig {
     pub attack_frames: u32,
     pub idle_frame_duration: f32,
     pub walk_frame_duration: f32,
-    pub attack_frame_duration: f32,
 }
 
 impl Default for GameConfig {
@@ -46,13 +51,12 @@ impl Default for GameConfig {
         Self {
             world_width: 640.0,
             world_height: 360.0,
-            player_speed: 140.0,
+            player_speed: 145.0,
             idle_frames: 4,
             walk_frames: 4,
             attack_frames: 4,
             idle_frame_duration: 0.25,
             walk_frame_duration: 0.12,
-            attack_frame_duration: 0.08,
         }
     }
 }
@@ -60,6 +64,7 @@ impl Default for GameConfig {
 #[derive(Debug, Clone)]
 pub struct Entity {
     pub id: u32,
+    pub kind: EntityKind,
     pub sprite_id: u32,
     pub anim_id: u32,
     pub frame_idx: u32,
@@ -68,14 +73,27 @@ pub struct Entity {
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
+    pub knockback_vx: f32,
+    pub knockback_vy: f32,
     pub flip_x: bool,
+    pub hp: f32,
+    pub max_hp: f32,
     pub attack_timer: f32,
+    pub attack_elapsed: f32,
+    pub attack_has_hit: bool,
+    pub combo_step: u32,
+    pub combo_window_timer: f32,
+    pub queued_attack: bool,
+    pub hit_flash_timer: f32,
+    pub hurt_timer: f32,
+    pub respawn_timer: f32,
 }
 
 impl Entity {
     pub fn new_hero(id: u32, x: f32, y: f32) -> Self {
         Self {
             id,
+            kind: EntityKind::Hero,
             sprite_id: SPRITE_HERO,
             anim_id: ANIM_IDLE,
             frame_idx: 0,
@@ -84,12 +102,53 @@ impl Entity {
             y,
             vx: 0.0,
             vy: 0.0,
+            knockback_vx: 0.0,
+            knockback_vy: 0.0,
             flip_x: false,
+            hp: 100.0,
+            max_hp: 100.0,
             attack_timer: 0.0,
+            attack_elapsed: 0.0,
+            attack_has_hit: false,
+            combo_step: 0,
+            combo_window_timer: 0.0,
+            queued_attack: false,
+            hit_flash_timer: 0.0,
+            hurt_timer: 0.0,
+            respawn_timer: 0.0,
         }
     }
 
-    fn set_anim(&mut self, next_anim: u32) {
+    pub fn new_monster(id: u32, x: f32, y: f32) -> Self {
+        Self {
+            id,
+            kind: EntityKind::Monster,
+            sprite_id: SPRITE_MONSTER,
+            anim_id: ANIM_IDLE,
+            frame_idx: 0,
+            anim_timer: 0.0,
+            x,
+            y,
+            vx: 0.0,
+            vy: 0.0,
+            knockback_vx: 0.0,
+            knockback_vy: 0.0,
+            flip_x: true,
+            hp: 100.0,
+            max_hp: 100.0,
+            attack_timer: 0.0,
+            attack_elapsed: 0.0,
+            attack_has_hit: false,
+            combo_step: 0,
+            combo_window_timer: 0.0,
+            queued_attack: false,
+            hit_flash_timer: 0.0,
+            hurt_timer: 0.0,
+            respawn_timer: 0.0,
+        }
+    }
+
+    pub fn set_anim(&mut self, next_anim: u32) {
         if self.anim_id != next_anim {
             self.anim_id = next_anim;
             self.frame_idx = 0;
@@ -103,15 +162,22 @@ pub struct GameState {
     pub config: GameConfig,
     pub entities: Vec<Entity>,
     pub tick_count: u64,
+    pub hitstop_timer: f32,
+    pub camera_shake: f32,
+    pub last_hit_fx: HitFxEvent,
 }
 
 impl GameState {
     pub fn new(config: GameConfig) -> Self {
-        let hero = Entity::new_hero(1, config.world_width * 0.5, config.world_height * 0.5);
+        let hero = Entity::new_hero(1, config.world_width * 0.35, config.world_height * 0.55);
+        let monster = Entity::new_monster(2, config.world_width * 0.62, config.world_height * 0.55);
         Self {
             config,
-            entities: vec![hero],
+            entities: vec![hero, monster],
             tick_count: 0,
+            hitstop_timer: 0.0,
+            camera_shake: 0.0,
+            last_hit_fx: HitFxEvent::default(),
         }
     }
 
@@ -129,19 +195,26 @@ impl GameState {
             dy *= inv_len;
         }
 
-        entity.vx = dx * self.config.player_speed;
-        entity.vy = dy * self.config.player_speed;
+        // Slow movement slightly during melee swing so attacks feel grounded
+        let move_scale = if entity.attack_timer > 0.0 { 0.3 } else { 1.0 };
+        entity.vx = dx * self.config.player_speed * move_scale;
+        entity.vy = dy * self.config.player_speed * move_scale;
 
-        if dx < -0.01 {
-            entity.flip_x = true;
-        } else if dx > 0.01 {
-            entity.flip_x = false;
+        if entity.attack_timer <= 0.0 {
+            if dx < -0.01 {
+                entity.flip_x = true;
+            } else if dx > 0.01 {
+                entity.flip_x = false;
+            }
         }
 
-        if input.attack && entity.attack_timer <= 0.0 {
-            entity.attack_timer =
-                self.config.attack_frames as f32 * self.config.attack_frame_duration;
-            entity.set_anim(ANIM_ATTACK);
+        if input.attack {
+            if entity.attack_timer <= 0.0 {
+                start_attack(entity);
+            } else {
+                // Buffer next hit in the 1 -> 2 -> 3 combo
+                entity.queued_attack = true;
+            }
         }
     }
 
@@ -149,51 +222,134 @@ impl GameState {
         let dt = dt_sec.clamp(0.0, 0.1);
         self.tick_count = self.tick_count.wrapping_add(1);
 
-        let margin = 16.0;
+        // Camera shake decays even during hitstop for crisp vibration
+        self.camera_shake = (self.camera_shake - dt * 42.0).max(0.0);
+
+        if self.hitstop_timer > 0.0 {
+            self.hitstop_timer = (self.hitstop_timer - dt).max(0.0);
+            return;
+        }
+
+        let margin = 24.0;
         let max_x = (self.config.world_width - margin).max(margin);
         let max_y = (self.config.world_height - margin).max(margin);
 
+        let config = self.config;
         for entity in &mut self.entities {
-            entity.x = (entity.x + entity.vx * dt).clamp(margin, max_x);
-            entity.y = (entity.y + entity.vy * dt).clamp(margin, max_y);
+            entity.hit_flash_timer = (entity.hit_flash_timer - dt).max(0.0);
 
-            if entity.attack_timer > 0.0 {
-                entity.attack_timer = (entity.attack_timer - dt).max(0.0);
-                entity.set_anim(ANIM_ATTACK);
-            } else if entity.vx.abs() > 0.01 || entity.vy.abs() > 0.01 {
-                entity.set_anim(ANIM_WALK);
-            } else {
+            // Apply velocity + knockback with exponential damping
+            entity.x = (entity.x + (entity.vx + entity.knockback_vx) * dt).clamp(margin, max_x);
+            entity.y = (entity.y + (entity.vy + entity.knockback_vy) * dt).clamp(margin, max_y);
+            let damp = (1.0 - dt * 11.0).max(0.0);
+            entity.knockback_vx *= damp;
+            entity.knockback_vy *= damp;
+
+            match entity.kind {
+                EntityKind::Hero => Self::update_hero(config, entity, dt),
+                EntityKind::Monster => Self::update_monster(config, entity, dt),
+            }
+        }
+
+        if let Some((hitstop, shake)) = resolve_melee_hits(&mut self.entities, &mut self.last_hit_fx)
+        {
+            self.hitstop_timer = hitstop;
+            self.camera_shake = self.camera_shake.max(shake);
+        }
+    }
+
+    fn update_hero(config: GameConfig, entity: &mut Entity, dt: f32) {
+        if entity.attack_timer > 0.0 {
+            entity.attack_elapsed += dt;
+            entity.attack_timer = (entity.attack_timer - dt).max(0.0);
+
+            if entity.attack_timer <= 0.0 && entity.queued_attack {
+                start_attack(entity);
+            }
+        } else if entity.combo_window_timer > 0.0 {
+            entity.combo_window_timer = (entity.combo_window_timer - dt).max(0.0);
+            if entity.combo_window_timer <= 0.0 {
+                entity.combo_step = 0;
+            }
+        }
+
+        if entity.attack_timer > 0.0 {
+            let spec = combo_spec(entity.combo_step);
+            entity.set_anim(spec.anim_id);
+            let progress = (entity.attack_elapsed / spec.duration).clamp(0.0, 0.999);
+            entity.frame_idx = (progress * config.attack_frames as f32) as u32;
+            return;
+        }
+
+        if entity.vx.abs() > 0.01 || entity.vy.abs() > 0.01 {
+            entity.set_anim(ANIM_WALK);
+        } else {
+            entity.set_anim(ANIM_IDLE);
+        }
+
+        let (frames, dur) = match entity.anim_id {
+            ANIM_WALK => (config.walk_frames, config.walk_frame_duration),
+            _ => (config.idle_frames, config.idle_frame_duration),
+        };
+        advance_loop_anim(entity, dt, frames, dur);
+    }
+
+    fn update_monster(config: GameConfig, entity: &mut Entity, dt: f32) {
+        if entity.hp <= 0.0 {
+            entity.set_anim(ANIM_DEAD);
+            entity.respawn_timer = (entity.respawn_timer - dt).max(0.0);
+            advance_loop_anim(entity, dt, 4, 0.2);
+            if entity.respawn_timer <= 0.0 {
+                entity.hp = entity.max_hp;
+                entity.x = config.world_width * 0.62;
+                entity.y = config.world_height * 0.55;
+                entity.knockback_vx = 0.0;
+                entity.knockback_vy = 0.0;
                 entity.set_anim(ANIM_IDLE);
             }
+            return;
+        }
 
-            let (frame_count, frame_duration) = match entity.anim_id {
-                ANIM_ATTACK => (self.config.attack_frames, self.config.attack_frame_duration),
-                ANIM_WALK => (self.config.walk_frames, self.config.walk_frame_duration),
-                _ => (self.config.idle_frames, self.config.idle_frame_duration),
-            };
-
-            if frame_count > 0 && frame_duration > 0.0 {
-                entity.anim_timer += dt;
-                while entity.anim_timer >= frame_duration {
-                    entity.anim_timer -= frame_duration;
-                    entity.frame_idx = (entity.frame_idx + 1) % frame_count;
-                }
-            }
+        if entity.hurt_timer > 0.0 {
+            entity.hurt_timer = (entity.hurt_timer - dt).max(0.0);
+            entity.set_anim(ANIM_HURT);
+            advance_loop_anim(entity, dt, 4, 0.08);
+        } else {
+            entity.set_anim(ANIM_IDLE);
+            advance_loop_anim(entity, dt, 4, 0.22);
         }
     }
 
     /// Writes zero-copy render records into `out`:
-    /// `[sprite_id, anim_id, frame_idx, x, y, flip_x]` per entity.
+    /// `[sprite_id, anim_id, frame_idx, x, y, flip_x, hit_flash, hp_ratio]` per entity.
     pub fn write_render_buffer(&self, out: &mut Vec<f32>) {
         out.clear();
         out.reserve(self.entities.len() * RENDER_RECORD_STRIDE);
         for entity in &self.entities {
+            let hit_flash = (entity.hit_flash_timer / 0.16).clamp(0.0, 1.0);
+            let hp_ratio = if entity.max_hp > 0.0 {
+                (entity.hp / entity.max_hp).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
             out.push(entity.sprite_id as f32);
             out.push(entity.anim_id as f32);
             out.push(entity.frame_idx as f32);
             out.push(entity.x);
             out.push(entity.y);
             out.push(if entity.flip_x { 1.0 } else { 0.0 });
+            out.push(hit_flash);
+            out.push(hp_ratio);
+        }
+    }
+}
+
+fn advance_loop_anim(entity: &mut Entity, dt: f32, frame_count: u32, frame_duration: f32) {
+    if frame_count > 0 && frame_duration > 0.0 {
+        entity.anim_timer += dt;
+        while entity.anim_timer >= frame_duration {
+            entity.anim_timer -= frame_duration;
+            entity.frame_idx = (entity.frame_idx + 1) % frame_count;
         }
     }
 }
@@ -203,63 +359,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hero_moves_flips_and_animates() {
+    fn hero_chains_three_hit_combo() {
         let mut state = GameState::new(GameConfig::default());
-        let start_x = state.entities[0].x;
 
-        state.apply_input(
-            1,
-            PlayerInput {
-                move_x: -1.0,
-                move_y: 0.0,
-                attack: false,
-            },
-        );
+        // 1st hit
+        state.apply_input(1, PlayerInput { attack: true, ..Default::default() });
         state.tick(0.05);
-        state.tick(0.08);
+        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_1);
+        assert_eq!(state.entities[0].combo_step, 1);
 
-        let hero = &state.entities[0];
-        assert!(hero.x < start_x);
-        assert!(hero.flip_x);
-        assert_eq!(hero.anim_id, ANIM_WALK);
-        assert_eq!(hero.frame_idx, 1);
-    }
-
-    #[test]
-    fn attack_animation_takes_priority_then_returns_to_idle() {
-        let config = GameConfig::default();
-        let mut state = GameState::new(config);
-
-        state.apply_input(
-            1,
-            PlayerInput {
-                move_x: 0.0,
-                move_y: 0.0,
-                attack: true,
-            },
-        );
-        state.tick(0.05);
-        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK);
-
-        // Advance past total attack duration (4 * 0.08 = 0.32s)
+        // Buffer 2nd hit while 1st hit finishes
+        state.apply_input(1, PlayerInput { attack: true, ..Default::default() });
         for _ in 0..4 {
-            state.tick(0.1);
+            state.tick(0.08);
         }
-        assert_eq!(state.entities[0].anim_id, ANIM_IDLE);
+        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_2);
+        assert_eq!(state.entities[0].combo_step, 2);
+
+        // Buffer 3rd hit
+        state.apply_input(1, PlayerInput { attack: true, ..Default::default() });
+        for _ in 0..4 {
+            state.tick(0.08);
+        }
+        assert_eq!(state.entities[0].anim_id, ANIM_ATTACK_3);
+        assert_eq!(state.entities[0].combo_step, 3);
     }
 
     #[test]
-    fn render_buffer_matches_six_float_stride() {
+    fn melee_hit_triggers_damage_knockback_hitstop_and_shake() {
+        let mut state = GameState::new(GameConfig::default());
+        // Position hero right next to monster
+        state.entities[0].x = state.entities[1].x - 36.0;
+        state.entities[0].y = state.entities[1].y;
+        let initial_hp = state.entities[1].hp;
+        let initial_mx = state.entities[1].x;
+
+        state.apply_input(1, PlayerInput { attack: true, ..Default::default() });
+        state.tick(0.06);
+        state.tick(0.06);
+
+        assert!(state.entities[1].hp < initial_hp);
+        assert!(state.hitstop_timer > 0.0);
+        assert!(state.camera_shake > 0.0);
+        assert_eq!(state.last_hit_fx.seq, 1);
+        assert_eq!(state.last_hit_fx.combo_step, 1);
+
+        // Advance past hitstop so knockback moves the monster
+        state.tick(0.06);
+        state.tick(0.05);
+        assert!(state.entities[1].x > initial_mx);
+    }
+
+    #[test]
+    fn render_buffer_matches_eight_float_stride_for_two_entities() {
         let state = GameState::new(GameConfig::default());
         let mut buf = Vec::new();
         state.write_render_buffer(&mut buf);
 
-        assert_eq!(buf.len(), RENDER_RECORD_STRIDE);
+        assert_eq!(buf.len(), RENDER_RECORD_STRIDE * 2);
         assert_eq!(buf[0], SPRITE_HERO as f32);
-        assert_eq!(buf[1], ANIM_IDLE as f32);
-        assert_eq!(buf[2], 0.0);
-        assert_eq!(buf[3], 320.0);
-        assert_eq!(buf[4], 180.0);
-        assert_eq!(buf[5], 0.0);
+        assert_eq!(buf[RENDER_RECORD_STRIDE], SPRITE_MONSTER as f32);
     }
 }

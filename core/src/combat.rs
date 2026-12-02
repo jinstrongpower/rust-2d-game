@@ -1,0 +1,157 @@
+//! 3-hit combo state, hitbox checks, knockback, hitstop, and hit-FX metadata.
+//! Headless only: no pixels, images, or rendering code.
+
+use crate::game::{
+    Entity, EntityKind, ANIM_ATTACK_1, ANIM_ATTACK_2, ANIM_ATTACK_3, ANIM_HURT,
+};
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HitFxEvent {
+    pub seq: u32,
+    pub x: f32,
+    pub y: f32,
+    pub combo_step: u32,
+    pub damage: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ComboSpec {
+    pub anim_id: u32,
+    pub duration: f32,
+    pub hit_time: f32,
+    pub range_x: f32,
+    pub range_y: f32,
+    pub damage: f32,
+    pub knockback: f32,
+    pub hitstop: f32,
+    pub shake: f32,
+    pub lunge_speed: f32,
+}
+
+pub fn combo_spec(step: u32) -> ComboSpec {
+    match step {
+        1 => ComboSpec {
+            anim_id: ANIM_ATTACK_1,
+            duration: 0.28,
+            hit_time: 0.10,
+            range_x: 56.0,
+            range_y: 34.0,
+            damage: 12.0,
+            knockback: 180.0,
+            hitstop: 0.045,
+            shake: 4.5,
+            lunge_speed: 65.0,
+        },
+        2 => ComboSpec {
+            anim_id: ANIM_ATTACK_2,
+            duration: 0.30,
+            hit_time: 0.11,
+            range_x: 62.0,
+            range_y: 38.0,
+            damage: 16.0,
+            knockback: 230.0,
+            hitstop: 0.055,
+            shake: 6.5,
+            lunge_speed: 85.0,
+        },
+        _ => ComboSpec {
+            anim_id: ANIM_ATTACK_3,
+            duration: 0.40,
+            hit_time: 0.16,
+            range_x: 74.0,
+            range_y: 44.0,
+            damage: 30.0,
+            knockback: 390.0,
+            hitstop: 0.095,
+            shake: 12.0,
+            lunge_speed: 120.0,
+        },
+    }
+}
+
+pub const COMBO_RESET_WINDOW: f32 = 0.55;
+pub const MONSTER_RESPAWN_DELAY: f32 = 1.2;
+
+pub fn start_attack(attacker: &mut Entity) {
+    let next_step = if attacker.combo_step == 0 || attacker.combo_step >= 3 {
+        1
+    } else {
+        attacker.combo_step + 1
+    };
+    let spec = combo_spec(next_step);
+    attacker.combo_step = next_step;
+    attacker.attack_timer = spec.duration;
+    attacker.attack_elapsed = 0.0;
+    attacker.attack_has_hit = false;
+    attacker.combo_window_timer = COMBO_RESET_WINDOW;
+    attacker.queued_attack = false;
+    attacker.set_anim(spec.anim_id);
+
+    // Slight forward lunge for snappy melee feel
+    let dir = if attacker.flip_x { -1.0 } else { 1.0 };
+    attacker.knockback_vx = dir * spec.lunge_speed;
+}
+
+/// Checks whether an active hero attack lands on any living monster.
+/// Returns `(hitstop_sec, camera_shake)` if a hit occurred.
+pub fn resolve_melee_hits(
+    entities: &mut [Entity],
+    last_hit_fx: &mut HitFxEvent,
+) -> Option<(f32, f32)> {
+    let hero_idx = entities.iter().position(|e| e.kind == EntityKind::Hero)?;
+    let hero = &entities[hero_idx];
+    if hero.attack_timer <= 0.0 || hero.attack_has_hit || hero.combo_step == 0 {
+        return None;
+    }
+
+    let spec = combo_spec(hero.combo_step);
+    if hero.attack_elapsed < spec.hit_time {
+        return None;
+    }
+
+    let hero_x = hero.x;
+    let hero_y = hero.y;
+    let facing = if hero.flip_x { -1.0 } else { 1.0 };
+    let combo_step = hero.combo_step;
+
+    let mut landed = false;
+    let mut impact_x = hero_x + facing * 32.0;
+    let mut impact_y = hero_y;
+
+    for (idx, target) in entities.iter_mut().enumerate() {
+        if idx == hero_idx || target.kind != EntityKind::Monster || target.hp <= 0.0 {
+            continue;
+        }
+
+        let dx = target.x - hero_x;
+        let dy = (target.y - hero_y).abs();
+        let in_front = dx * facing >= -12.0 && dx * facing <= spec.range_x;
+        if in_front && dy <= spec.range_y {
+            target.hp = (target.hp - spec.damage).max(0.0);
+            target.hit_flash_timer = 0.16;
+            target.hurt_timer = if combo_step == 3 { 0.32 } else { 0.20 };
+            target.knockback_vx = facing * spec.knockback;
+            target.knockback_vy = (target.y - hero_y).clamp(-1.0, 1.0) * 45.0;
+            if target.hp <= 0.0 {
+                target.respawn_timer = MONSTER_RESPAWN_DELAY;
+            } else {
+                target.set_anim(ANIM_HURT);
+            }
+            impact_x = (hero_x + target.x) * 0.5 + facing * 8.0;
+            impact_y = target.y - 6.0;
+            landed = true;
+        }
+    }
+
+    if landed {
+        entities[hero_idx].attack_has_hit = true;
+        last_hit_fx.seq = last_hit_fx.seq.wrapping_add(1);
+        last_hit_fx.x = impact_x;
+        last_hit_fx.y = impact_y;
+        last_hit_fx.combo_step = combo_step;
+        last_hit_fx.damage = spec.damage;
+        Some((spec.hitstop, spec.shake))
+    } else {
+        None
+    }
+}
