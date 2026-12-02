@@ -27,11 +27,14 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
+        gap: 10px;
+        padding: 10px 0 env(safe-area-inset-bottom, 12px);
         overflow: hidden;
       }
       #stage-wrap {
         position: relative;
         width: min(96vw, 960px);
+        max-height: 56dvh;
         aspect-ratio: 16 / 9;
         border: 2px solid #334155;
         border-radius: 10px;
@@ -46,73 +49,109 @@
         image-rendering: pixelated;
       }
       #hud {
-        margin-top: 10px;
-        font-size: 13px;
+        font-size: 12px;
         color: #94a3b8;
         text-align: center;
+        padding: 0 12px;
       }
       #touch-controls {
-        position: absolute;
-        inset: 0;
-        pointer-events: none;
+        width: min(96vw, 960px);
         display: flex;
         justify-content: space-between;
-        align-items: flex-end;
-        padding: 14px;
+        align-items: center;
+        padding: 8px 16px 4px;
       }
-      .dpad {
-        pointer-events: auto;
+      .dpad-8 {
         display: grid;
-        grid-template-columns: repeat(3, 44px);
-        grid-template-rows: repeat(3, 44px);
-        gap: 4px;
-        opacity: 0.72;
+        grid-template-columns: repeat(3, 52px);
+        grid-template-rows: repeat(3, 52px);
+        gap: 6px;
+        padding: 8px;
+        border-radius: 18px;
+        background: rgba(30, 41, 59, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.22);
       }
       .ctrl-btn {
-        border: 1px solid rgba(255, 255, 255, 0.25);
-        border-radius: 8px;
-        background: rgba(15, 23, 42, 0.7);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 12px;
+        background: rgba(15, 23, 42, 0.85);
         color: #f8fafc;
-        font-size: 16px;
-        font-weight: 600;
+        font-size: 18px;
+        font-weight: 700;
         display: flex;
         align-items: center;
         justify-content: center;
+        transition: background 0.06s, transform 0.06s;
+      }
+      .ctrl-btn.diag {
+        font-size: 15px;
+        color: #cbd5e1;
+        background: rgba(15, 23, 42, 0.65);
+      }
+      .dpad-center {
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.16);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        margin: 10px;
       }
       .ctrl-btn:active,
       .ctrl-btn.active {
-        background: rgba(56, 189, 248, 0.65);
+        background: rgba(56, 189, 248, 0.78);
+        color: #0f172a;
+        transform: scale(0.95);
       }
       .attack-btn {
-        pointer-events: auto;
-        width: 68px;
-        height: 68px;
+        width: 84px;
+        height: 84px;
         border-radius: 999px;
-        opacity: 0.8;
+        font-size: 18px;
+        letter-spacing: 0.04em;
+        background: linear-gradient(145deg, rgba(239, 68, 68, 0.85), rgba(185, 28, 28, 0.9));
+        border: 2px solid rgba(254, 202, 202, 0.45);
+        box-shadow: 0 6px 18px rgba(239, 68, 68, 0.35);
+      }
+      .attack-btn:active,
+      .attack-btn.active {
+        background: rgba(248, 113, 113, 0.95);
+        color: #fff;
+        transform: scale(0.93);
+      }
+      @media (max-height: 520px) {
+        .dpad-8 {
+          grid-template-columns: repeat(3, 42px);
+          grid-template-rows: repeat(3, 42px);
+          gap: 4px;
+          padding: 6px;
+        }
+        .attack-btn {
+          width: 68px;
+          height: 68px;
+          font-size: 15px;
+        }
       }
     </style>
   </head>
   <body>
     <div id="stage-wrap">
       <canvas id="game-canvas"></canvas>
-      <div id="touch-controls" aria-label="Mobile touch controls">
-        <div class="dpad">
-          <div></div>
-          <button class="ctrl-btn" data-dir="up" aria-label="Up">▲</button>
-          <div></div>
-          <button class="ctrl-btn" data-dir="left" aria-label="Left">◀</button>
-          <div></div>
-          <button class="ctrl-btn" data-dir="right" aria-label="Right">▶</button>
-          <div></div>
-          <button class="ctrl-btn" data-dir="down" aria-label="Down">▼</button>
-          <div></div>
-        </div>
-        <button class="ctrl-btn attack-btn" data-action="attack" aria-label="Attack">
-          ATK
-        </button>
-      </div>
     </div>
-    <div id="hud">WASD / 방향키: 이동 · Space: 공격 · 모바일 터치 지원</div>
+    <div id="hud">WASD / 방향키: 이동 · Space: 공격 · 8방향 가상 패드 지원</div>
+    <div id="touch-controls" aria-label="Mobile touch controls">
+      <div class="dpad-8" id="dpad-8" role="group" aria-label="8-way virtual pad">
+        <button class="ctrl-btn diag" data-dir="up-left" aria-label="Up Left">↖</button>
+        <button class="ctrl-btn" data-dir="up" aria-label="Up">▲</button>
+        <button class="ctrl-btn diag" data-dir="up-right" aria-label="Up Right">↗</button>
+        <button class="ctrl-btn" data-dir="left" aria-label="Left">◀</button>
+        <div class="dpad-center" aria-hidden="true"></div>
+        <button class="ctrl-btn" data-dir="right" aria-label="Right">▶</button>
+        <button class="ctrl-btn diag" data-dir="down-left" aria-label="Down Left">↙</button>
+        <button class="ctrl-btn" data-dir="down" aria-label="Down">▼</button>
+        <button class="ctrl-btn diag" data-dir="down-right" aria-label="Down Right">↘</button>
+      </div>
+      <button class="ctrl-btn attack-btn" data-action="attack" aria-label="Attack">
+        ATK
+      </button>
+    </div>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

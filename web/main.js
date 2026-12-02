@@ -26,7 +26,18 @@ async function loadWasm(url) {
 
 function setupInput(onInteract) {
   const keys = new Set();
-  const touchDirs = { up: false, down: false, left: false, right: false };
+  const DIR_VECTORS = {
+    "up-left": [-1, -1],
+    up: [0, -1],
+    "up-right": [1, -1],
+    left: [-1, 0],
+    right: [1, 0],
+    "down-left": [-1, 1],
+    down: [0, 1],
+    "down-right": [1, 1],
+  };
+  let padDir = null;
+  let padPointerId = null;
   let attackQueued = false;
 
   window.addEventListener("keydown", (e) => {
@@ -42,24 +53,67 @@ function setupInput(onInteract) {
     keys.delete(e.code);
   });
 
+  const dpad = document.getElementById("dpad-8");
+  const dirButtons = new Map();
   document.querySelectorAll("[data-dir]").forEach((btn) => {
-    const dir = btn.dataset.dir;
-    const press = (ev) => {
+    dirButtons.set(btn.dataset.dir, btn);
+  });
+
+  const setPadDir = (nextDir) => {
+    if (padDir === nextDir) return;
+    if (padDir && dirButtons.has(padDir)) {
+      dirButtons.get(padDir).classList.remove("active");
+    }
+    padDir = nextDir;
+    if (padDir && dirButtons.has(padDir)) {
+      dirButtons.get(padDir).classList.add("active");
+    }
+  };
+
+  const resolvePadDir = (clientX, clientY) => {
+    if (!dpad) return null;
+    const rect = dpad.getBoundingClientRect();
+    const dx = clientX - (rect.left + rect.width * 0.5);
+    const dy = clientY - (rect.top + rect.height * 0.5);
+    if (Math.hypot(dx, dy) < 14) return null;
+    const angle = Math.atan2(dy, dx); // -PI..PI, 0 = right
+    const sector = Math.round(angle / (Math.PI / 4));
+    switch ((sector + 8) % 8) {
+      case 0: return "right";
+      case 1: return "down-right";
+      case 2: return "down";
+      case 3: return "down-left";
+      case 4: return "left";
+      case 5: return "up-left";
+      case 6: return "up";
+      case 7: return "up-right";
+      default: return null;
+    }
+  };
+
+  if (dpad) {
+    dpad.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
       onInteract();
-      touchDirs[dir] = true;
-      btn.classList.add("active");
-    };
-    const release = (ev) => {
+      padPointerId = ev.pointerId;
+      dpad.setPointerCapture(ev.pointerId);
+      const directDir = ev.target?.closest?.("[data-dir]")?.dataset?.dir || null;
+      setPadDir(directDir || resolvePadDir(ev.clientX, ev.clientY));
+    });
+    dpad.addEventListener("pointermove", (ev) => {
+      if (ev.pointerId !== padPointerId) return;
       ev.preventDefault();
-      touchDirs[dir] = false;
-      btn.classList.remove("active");
+      setPadDir(resolvePadDir(ev.clientX, ev.clientY));
+    });
+    const endPad = (ev) => {
+      if (ev.pointerId !== padPointerId) return;
+      ev.preventDefault();
+      padPointerId = null;
+      setPadDir(null);
     };
-    btn.addEventListener("pointerdown", press);
-    btn.addEventListener("pointerup", release);
-    btn.addEventListener("pointercancel", release);
-    btn.addEventListener("pointerleave", release);
-  });
+    dpad.addEventListener("pointerup", endPad);
+    dpad.addEventListener("pointercancel", endPad);
+  }
 
   const attackBtn = document.querySelector('[data-action="attack"]');
   if (attackBtn) {
@@ -78,10 +132,15 @@ function setupInput(onInteract) {
     sample() {
       let mx = 0;
       let my = 0;
-      if (keys.has("ArrowLeft") || keys.has("KeyA") || touchDirs.left) mx -= 1;
-      if (keys.has("ArrowRight") || keys.has("KeyD") || touchDirs.right) mx += 1;
-      if (keys.has("ArrowUp") || keys.has("KeyW") || touchDirs.up) my -= 1;
-      if (keys.has("ArrowDown") || keys.has("KeyS") || touchDirs.down) my += 1;
+      if (keys.has("ArrowLeft") || keys.has("KeyA")) mx -= 1;
+      if (keys.has("ArrowRight") || keys.has("KeyD")) mx += 1;
+      if (keys.has("ArrowUp") || keys.has("KeyW")) my -= 1;
+      if (keys.has("ArrowDown") || keys.has("KeyS")) my += 1;
+
+      if (padDir && DIR_VECTORS[padDir]) {
+        mx += DIR_VECTORS[padDir][0];
+        my += DIR_VECTORS[padDir][1];
+      }
 
       const attack = attackQueued ? 1 : 0;
       attackQueued = false;
