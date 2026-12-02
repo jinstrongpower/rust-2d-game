@@ -91,15 +91,26 @@ function setupInput(onInteract) {
   };
 
   if (joystick) {
+    joystick.addEventListener(
+      "touchstart",
+      (ev) => {
+        ev.preventDefault();
+      },
+      { passive: false }
+    );
     joystick.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
       onInteract();
       padPointerId = ev.pointerId;
-      joystick.setPointerCapture(ev.pointerId);
+      try {
+        joystick.setPointerCapture(ev.pointerId);
+      } catch {
+        // Fallback: window-level pointer listeners handle dragging
+      }
       joystick.classList.add("active");
       updateJoystick(ev.clientX, ev.clientY);
     });
-    joystick.addEventListener("pointermove", (ev) => {
+    window.addEventListener("pointermove", (ev) => {
       if (ev.pointerId !== padPointerId) return;
       ev.preventDefault();
       updateJoystick(ev.clientX, ev.clientY);
@@ -114,8 +125,8 @@ function setupInput(onInteract) {
         knob.style.transform = "translate3d(0, 0, 0)";
       }
     };
-    joystick.addEventListener("pointerup", endJoy);
-    joystick.addEventListener("pointercancel", endJoy);
+    window.addEventListener("pointerup", endJoy);
+    window.addEventListener("pointercancel", endJoy);
   }
 
   const attackBtn = document.querySelector('[data-action="attack"]');
