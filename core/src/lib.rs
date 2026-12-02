@@ -155,8 +155,9 @@ mod tests {
         tick(0.05);
 
         assert_eq!(render_record_stride(), 8);
+        let expected_entities = 1 + game::MONSTER_COUNT + game::MID_BOSS_COUNT;
         let len = render_buffer_len();
-        assert_eq!(len, 16);
+        assert_eq!(len, expected_entities * 8);
 
         let ptr = render_buffer_ptr();
         assert!(!ptr.is_null());
@@ -165,5 +166,6 @@ mod tests {
         assert_eq!(slice[0], 0.0); // sprite_id = HERO
         assert_eq!(slice[1], 1.0); // anim_id = WALK
         assert_eq!(slice[8], 1.0); // sprite_id = MONSTER
+        assert_eq!(slice[(expected_entities - 1) * 8], 2.0); // sprite_id = MID_BOSS
     }
 }

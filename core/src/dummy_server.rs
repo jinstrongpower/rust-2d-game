@@ -167,7 +167,7 @@ mod tests {
             acks,
             vec![ServerMessage::TickAck {
                 tick: 1,
-                entity_count: 2
+                entity_count: 1 + crate::game::MONSTER_COUNT + crate::game::MID_BOSS_COUNT
             }]
         );
     }

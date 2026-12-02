@@ -131,9 +131,15 @@ export class CanvasRenderer {
       ctx.stroke();
     }
 
-    // Zero-copy entity rendering loop
+    // Zero-copy entity rendering loop (Y-sorted by record offset)
     // Record: [sprite_id, anim_id, frame_idx, x, y, flip_x, hit_flash, hp_ratio]
+    const offsets = [];
     for (let i = 0; i + stride <= renderBuffer.length; i += stride) {
+      offsets.push(i);
+    }
+    offsets.sort((a, b) => renderBuffer[a + 4] - renderBuffer[b + 4]);
+
+    for (const i of offsets) {
       const spriteId = renderBuffer[i] | 0;
       const animId = renderBuffer[i + 1] | 0;
       const frameIdx = renderBuffer[i + 2] | 0;
@@ -148,6 +154,8 @@ export class CanvasRenderer {
         continue;
       }
 
+      const isBoss = spriteId === 2;
+      const scale = isBoss ? 1.55 : 1;
       const col = frameIdx % sheet.frameCount;
       let row = animId;
       if (row >= sheet.rowCount) {
@@ -163,16 +171,35 @@ export class CanvasRenderer {
       }
       const sx = col * sheet.cellWidth;
       const sy = row * sheet.cellHeight;
-      const dw = sheet.drawWidth;
-      const dh = sheet.drawHeight;
+      const dw = sheet.drawWidth * scale;
+      const dh = sheet.drawHeight * scale;
+
+      if (isBoss) {
+        ctx.save();
+        ctx.fillStyle = "rgba(220, 38, 38, 0.22)";
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.7)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(Math.round(x), Math.round(y + dh * 0.34), dw * 0.42, dh * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
 
       ctx.save();
       ctx.translate(Math.round(x), Math.round(y));
       if (flipX) {
         ctx.scale(-1, 1);
       }
+      const filters = [];
+      if (isBoss) {
+        filters.push("hue-rotate(-35deg) saturate(1.45)");
+      }
       if (hitFlash > 0.05) {
-        ctx.filter = `brightness(${1 + hitFlash * 3.5})`;
+        filters.push(`brightness(${1 + hitFlash * 3.5})`);
+      }
+      if (filters.length > 0) {
+        ctx.filter = filters.join(" ");
       }
       ctx.drawImage(
         sheet.bitmap,
@@ -187,16 +214,30 @@ export class CanvasRenderer {
       );
       ctx.restore();
 
-      // Monster HP bar
-      if (spriteId === 1) {
-        const barW = 44;
-        const barH = 5;
+      // Monster / Mid-Boss HP bar
+      if (spriteId === 1 || isBoss) {
+        const barW = isBoss ? 72 : 40;
+        const barH = isBoss ? 7 : 5;
         const bx = Math.round(x - barW * 0.5);
-        const by = Math.round(y - dh * 0.5 - 8);
-        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        const by = Math.round(y - dh * 0.5 - (isBoss ? 12 : 8));
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
         ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
-        ctx.fillStyle = hpRatio > 0.35 ? "#22c55e" : "#ef4444";
+        if (isBoss) {
+          ctx.strokeStyle = "#f59e0b";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx - 1.5, by - 1.5, barW + 3, barH + 3);
+          ctx.fillStyle = hpRatio > 0.35 ? "#a855f7" : "#ef4444";
+        } else {
+          ctx.fillStyle = hpRatio > 0.35 ? "#22c55e" : "#ef4444";
+        }
         ctx.fillRect(bx, by, Math.round(barW * hpRatio), barH);
+
+        if (isBoss) {
+          ctx.fillStyle = "#fde68a";
+          ctx.font = "bold 9px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("MID BOSS", Math.round(x), by - 4);
+        }
       }
     }
 

@@ -11,6 +11,12 @@ pub const RENDER_RECORD_STRIDE: usize = 8;
 
 pub const SPRITE_HERO: u32 = 0;
 pub const SPRITE_MONSTER: u32 = 1;
+pub const SPRITE_MID_BOSS: u32 = 2;
+
+pub const MONSTER_COUNT: usize = 10;
+pub const MID_BOSS_COUNT: usize = 1;
+pub const MONSTER_BASE_HP: f32 = 100.0;
+pub const MID_BOSS_HP: f32 = MONSTER_BASE_HP * 10.0;
 
 // Hero animation rows
 pub const ANIM_IDLE: u32 = 0;
@@ -88,6 +94,8 @@ pub struct Entity {
     pub anim_timer: f32,
     pub x: f32,
     pub y: f32,
+    pub spawn_x: f32,
+    pub spawn_y: f32,
     pub vx: f32,
     pub vy: f32,
     pub knockback_vx: f32,
@@ -118,6 +126,8 @@ impl Entity {
             anim_timer: 0.0,
             x,
             y,
+            spawn_x: x,
+            spawn_y: y,
             vx: 0.0,
             vy: 0.0,
             knockback_vx: 0.0,
@@ -148,14 +158,16 @@ impl Entity {
             anim_timer: 0.0,
             x,
             y,
+            spawn_x: x,
+            spawn_y: y,
             vx: 0.0,
             vy: 0.0,
             knockback_vx: 0.0,
             knockback_vy: 0.0,
             flip_x: true,
             facing: Facing::Side,
-            hp: 100.0,
-            max_hp: 100.0,
+            hp: MONSTER_BASE_HP,
+            max_hp: MONSTER_BASE_HP,
             attack_timer: 0.0,
             attack_elapsed: 0.0,
             attack_has_hit: false,
@@ -166,6 +178,18 @@ impl Entity {
             hurt_timer: 0.0,
             respawn_timer: 0.0,
         }
+    }
+
+    pub fn new_mid_boss(id: u32, x: f32, y: f32) -> Self {
+        let mut boss = Self::new_monster(id, x, y);
+        boss.sprite_id = SPRITE_MID_BOSS;
+        boss.hp = MID_BOSS_HP;
+        boss.max_hp = MID_BOSS_HP;
+        boss
+    }
+
+    pub fn is_mid_boss(&self) -> bool {
+        self.sprite_id == SPRITE_MID_BOSS
     }
 
     pub fn set_anim(&mut self, next_anim: u32) {
@@ -190,11 +214,34 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(config: GameConfig) -> Self {
-        let hero = Entity::new_hero(1, config.world_width * 0.35, config.world_height * 0.55);
-        let monster = Entity::new_monster(2, config.world_width * 0.62, config.world_height * 0.55);
+        let w = config.world_width;
+        let h = config.world_height;
+        let mut entities = Vec::with_capacity(1 + MONSTER_COUNT + MID_BOSS_COUNT);
+        entities.push(Entity::new_hero(1, w * 0.20, h * 0.55));
+
+        const MONSTER_SPAWNS: [(f32, f32); MONSTER_COUNT] = [
+            (0.42, 0.24),
+            (0.55, 0.20),
+            (0.69, 0.24),
+            (0.39, 0.48),
+            (0.53, 0.44),
+            (0.67, 0.45),
+            (0.43, 0.72),
+            (0.57, 0.70),
+            (0.71, 0.76),
+            (0.84, 0.30),
+        ];
+
+        for (i, (rx, ry)) in MONSTER_SPAWNS.iter().enumerate() {
+            entities.push(Entity::new_monster(2 + i as u32, w * rx, h * ry));
+        }
+
+        let boss_id = 2 + MONSTER_COUNT as u32;
+        entities.push(Entity::new_mid_boss(boss_id, w * 0.84, h * 0.58));
+
         Self {
             config,
-            entities: vec![hero, monster],
+            entities,
             tick_count: 0,
             hitstop_timer: 0.0,
             camera_shake: 0.0,
@@ -274,7 +321,7 @@ impl GameState {
 
             match entity.kind {
                 EntityKind::Hero => Self::update_hero(config, entity, dt),
-                EntityKind::Monster => Self::update_monster(config, entity, dt),
+                EntityKind::Monster => Self::update_monster(entity, dt),
             }
         }
 
@@ -337,15 +384,15 @@ impl GameState {
         advance_loop_anim(entity, dt, frames, dur);
     }
 
-    fn update_monster(config: GameConfig, entity: &mut Entity, dt: f32) {
+    fn update_monster(entity: &mut Entity, dt: f32) {
         if entity.hp <= 0.0 {
             entity.set_anim(ANIM_DEAD);
             entity.respawn_timer = (entity.respawn_timer - dt).max(0.0);
             advance_loop_anim(entity, dt, 4, 0.2);
             if entity.respawn_timer <= 0.0 {
                 entity.hp = entity.max_hp;
-                entity.x = config.world_width * 0.62;
-                entity.y = config.world_height * 0.55;
+                entity.x = entity.spawn_x;
+                entity.y = entity.spawn_y;
                 entity.knockback_vx = 0.0;
                 entity.knockback_vy = 0.0;
                 entity.set_anim(ANIM_IDLE);
@@ -472,13 +519,38 @@ mod tests {
     }
 
     #[test]
-    fn render_buffer_matches_eight_float_stride_for_two_entities() {
+    fn render_buffer_matches_eight_float_stride_for_all_entities() {
         let state = GameState::new(GameConfig::default());
         let mut buf = Vec::new();
         state.write_render_buffer(&mut buf);
 
-        assert_eq!(buf.len(), RENDER_RECORD_STRIDE * 2);
+        let expected = 1 + MONSTER_COUNT + MID_BOSS_COUNT;
+        assert_eq!(buf.len(), RENDER_RECORD_STRIDE * expected);
         assert_eq!(buf[0], SPRITE_HERO as f32);
         assert_eq!(buf[RENDER_RECORD_STRIDE], SPRITE_MONSTER as f32);
+        assert_eq!(
+            buf[RENDER_RECORD_STRIDE * (expected - 1)],
+            SPRITE_MID_BOSS as f32
+        );
+    }
+
+    #[test]
+    fn spawns_ten_monsters_and_one_ten_x_hp_mid_boss() {
+        let state = GameState::new(GameConfig::default());
+        let normal_monsters: Vec<&Entity> = state
+            .entities
+            .iter()
+            .filter(|e| e.kind == EntityKind::Monster && !e.is_mid_boss())
+            .collect();
+        let bosses: Vec<&Entity> = state
+            .entities
+            .iter()
+            .filter(|e| e.is_mid_boss())
+            .collect();
+
+        assert_eq!(normal_monsters.len(), 10);
+        assert_eq!(bosses.len(), 1);
+        assert_eq!(bosses[0].max_hp, normal_monsters[0].max_hp * 10.0);
+        assert_eq!(bosses[0].hp, MID_BOSS_HP);
     }
 }

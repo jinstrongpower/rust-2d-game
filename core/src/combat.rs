@@ -217,15 +217,20 @@ pub fn resolve_melee_hits(
 
         let dx = target.x - hero_x;
         let dy = target.y - hero_y;
+        let size_bonus = if target.is_mid_boss() { 14.0 } else { 0.0 };
+        let range_x = spec.range_x + size_bonus;
+        let range_y = spec.range_y + size_bonus;
         let in_range = match hero_facing {
             Facing::Side => {
-                dx * side_dir >= -12.0 && dx * side_dir <= spec.range_x && dy.abs() <= spec.range_y
+                dx * side_dir >= -12.0 - size_bonus
+                    && dx * side_dir <= range_x
+                    && dy.abs() <= range_y
             }
             Facing::Up => {
-                -dy >= -12.0 && -dy <= spec.range_x && dx.abs() <= spec.range_y
+                -dy >= -12.0 - size_bonus && -dy <= range_x && dx.abs() <= range_y
             }
             Facing::Down => {
-                dy >= -12.0 && dy <= spec.range_x && dx.abs() <= spec.range_y
+                dy >= -12.0 - size_bonus && dy <= range_x && dx.abs() <= range_y
             }
         };
 
@@ -236,22 +241,24 @@ pub fn resolve_melee_hits(
             target.hp = (target.hp - dmg).max(0.0);
             target.hit_flash_timer = 0.16;
             target.hurt_timer = if combo_step == 3 { 0.32 } else { 0.20 };
+            let kb_scale = if target.is_mid_boss() { 0.35 } else { 1.0 };
+            let kb = spec.knockback * kb_scale;
             match hero_facing {
                 Facing::Side => {
-                    target.knockback_vx = side_dir * spec.knockback;
-                    target.knockback_vy = dy.clamp(-1.0, 1.0) * 45.0;
+                    target.knockback_vx = side_dir * kb;
+                    target.knockback_vy = dy.clamp(-1.0, 1.0) * 45.0 * kb_scale;
                     impact_x = (hero_x + target.x) * 0.5 + side_dir * 8.0;
                     impact_y = target.y - 6.0;
                 }
                 Facing::Up => {
-                    target.knockback_vx = dx.clamp(-1.0, 1.0) * 45.0;
-                    target.knockback_vy = -spec.knockback;
+                    target.knockback_vx = dx.clamp(-1.0, 1.0) * 45.0 * kb_scale;
+                    target.knockback_vy = -kb;
                     impact_x = target.x;
                     impact_y = (hero_y + target.y) * 0.5 - 8.0;
                 }
                 Facing::Down => {
-                    target.knockback_vx = dx.clamp(-1.0, 1.0) * 45.0;
-                    target.knockback_vy = spec.knockback;
+                    target.knockback_vx = dx.clamp(-1.0, 1.0) * 45.0 * kb_scale;
+                    target.knockback_vy = kb;
                     impact_x = target.x;
                     impact_y = (hero_y + target.y) * 0.5 + 8.0;
                 }

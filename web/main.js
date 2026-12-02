@@ -185,6 +185,7 @@ async function bootstrap() {
     const renderer = new CanvasRenderer(canvas, worldW, worldH);
     renderer.registerSheet(0, heroSheet);
     renderer.registerSheet(1, monsterSheet);
+    renderer.registerSheet(2, monsterSheet);
 
     const fx = new HitFxManager();
     const input = setupInput(() => fx.unlockAudio());
