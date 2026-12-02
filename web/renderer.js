@@ -41,6 +41,7 @@ export class SpriteSheet {
     this.cellHeight = meta.cellHeight;
     this.drawWidth = meta.drawWidth || (meta.cellWidth <= 32 ? meta.cellWidth * 2 : meta.cellWidth);
     this.drawHeight = meta.drawHeight || (meta.cellHeight <= 32 ? meta.cellHeight * 2 : meta.cellHeight);
+    this.frameCount = Math.max(1, Math.floor(bitmap.width / meta.cellWidth));
     this.rowCount = Math.max(1, Math.floor(bitmap.height / meta.cellHeight));
     this.animations = meta.animations;
   }
@@ -147,8 +148,9 @@ export class CanvasRenderer {
         continue;
       }
 
+      const col = frameIdx % sheet.frameCount;
       const row = animId < sheet.rowCount ? animId : 1;
-      const sx = frameIdx * sheet.cellWidth;
+      const sx = col * sheet.cellWidth;
       const sy = row * sheet.cellHeight;
       const dw = sheet.drawWidth;
       const dh = sheet.drawHeight;

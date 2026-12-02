@@ -55,10 +55,10 @@ impl Default for GameConfig {
             world_height: 360.0,
             player_speed: 145.0,
             idle_frames: 4,
-            walk_frames: 4,
-            attack_frames: 4,
+            walk_frames: 8,
+            attack_frames: 8,
             idle_frame_duration: 0.25,
-            walk_frame_duration: 0.12,
+            walk_frame_duration: 0.085,
         }
     }
 }
