@@ -2,8 +2,11 @@
 core/target/
 **/target/
 
-# Built WASM artifacts copied into web
+# Built WASM artifacts and generated asset manifest
 web/pkg/
+
+# Private production assets (synced from jinstrongpower/rust-2d-game-assets)
+web/assets-private/
 
 # OS / Editor
 .DS_Store

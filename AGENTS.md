@@ -40,7 +40,13 @@
   - 좌우 반전은 별도 이미지 없이 `ctx.scale(-1, 1)`로 처리합니다.
   - 픽셀아트 선명도를 위해 `ctx.imageSmoothingEnabled = false` 및 `window.devicePixelRatio` 보정을 적용합니다.
 
-### 5) 개발 속도 및 코드 스타일
+### 5) 공개 더미 에셋 vs 비공개 실제 에셋 분리 (절대 준수)
+- `web/assets/`: 공개 저장소(`rust-2d-game`)에 포함되는 **더미(플레이스홀더) 에셋**만 유지합니다.
+- `web/assets-private/`: `.gitignore`로 차단된 **실제 게임 에셋** 폴더이며, 별도 비공개 저장소(`jinstrongpower/rust-2d-game-assets`)와 `./scripts/sync-assets.sh`로 동기화합니다.
+- 유료·상용 에셋이나 미공개 아트는 절대 `web/assets/`에 커밋하지 않습니다.
+- `./scripts/build.sh`가 `web/pkg/assets-manifest.json`을 생성하고, `web/renderer.js`의 `AssetResolver`가 `assets-private/`에 존재하는 파일은 우선 로드하고 없는 파일은 `assets/`(더미)로 자동 폴백합니다.
+
+### 6) 개발 속도 및 코드 스타일
 - **단순 구조 우선**: 초기 프로토타입에서는 복잡한 ECS 대신 `struct GameState` + `Vec<Entity>` 구조를 우선 사용합니다.
 - **데이터 주도 설계**: 밸런스 수치(속도, 체력, 웨이브)와 맵 데이터는 `web/data/`의 JSON/TOML 등 외부 파일로 분리해 재컴파일 없이 튜닝합니다.
 - **Cargo 개발 프로필 최적화**: `core/Cargo.toml`의 `[profile.dev.package."*"] opt-level = 3` 설정을 유지합니다.
@@ -61,14 +67,16 @@ rust-2d-game/
 ├── web/                    # HTML5 Canvas 프론트엔드 (모바일 터치 포함)
 │   ├── index.html
 │   ├── main.js             # WASM 로드, 게임 루프, 입력 처리
-│   ├── renderer.js         # 스프라이트 시트 로더 & drawImage 처리
+│   ├── renderer.js         # AssetResolver + 스프라이트 시트 로더 & drawImage 처리
 │   ├── data/
 │   │   └── config.json     # 데이터 주도 밸런스/월드 설정
-│   └── assets/
-│       ├── hero.png        # 32x32 고정 그리드 스프라이트 시트
-│       └── hero.json       # 애니메이션 메타데이터
+│   ├── assets/             # 공개용 더미 스프라이트 시트 (Git 추적)
+│   │   ├── hero.png
+│   │   └── hero.json
+│   └── assets-private/     # 비공개 실제 에셋 (.gitignore, rust-2d-game-assets 동기화)
 └── scripts/
-    └── build.sh            # Rust→WASM 빌드 + 산출물 복사 자동화
+    ├── sync-assets.sh      # 비공개 에셋 저장소 clone/pull 자동화
+    └── build.sh            # Rust→WASM 빌드 + assets-manifest.json 생성
 ```
 
 ---
@@ -79,10 +87,13 @@ rust-2d-game/
 # 1. Rust Headless 코어 단위 테스트 (네이티브)
 cargo test --manifest-path core/Cargo.toml
 
-# 2. WASM 타겟 빌드 및 web/pkg/ 복사
+# 2. (선택) 비공개 실제 에셋 동기화 (권한 있는 환경에서만)
+./scripts/sync-assets.sh
+
+# 3. WASM 타겟 빌드 및 web/pkg/ 산출물·에셋 매니페스트 생성
 ./scripts/build.sh
 
-# 3. 로컬 정적 서버로 실행 (예시)
+# 4. 로컬 정적 서버로 실행 (예시)
 python3 -m http.server 8080 --directory web
 ```
 

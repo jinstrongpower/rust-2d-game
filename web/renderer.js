@@ -9,6 +9,31 @@
  *   `[sprite_id, anim_id, frame_idx, x, y, flip_x]`
  */
 
+export class AssetResolver {
+  constructor(overrides = []) {
+    this.overrides = new Set(overrides);
+  }
+
+  static async load(manifestUrl = "./pkg/assets-manifest.json") {
+    try {
+      const resp = await fetch(manifestUrl);
+      if (!resp.ok) {
+        return new AssetResolver([]);
+      }
+      const data = await resp.json();
+      return new AssetResolver(Array.isArray(data.overrides) ? data.overrides : []);
+    } catch {
+      return new AssetResolver([]);
+    }
+  }
+
+  resolve(relativePath) {
+    const clean = relativePath.replace(/^\.?\//, "");
+    const base = this.overrides.has(clean) ? "./assets-private/" : "./assets/";
+    return base + clean;
+  }
+}
+
 export class SpriteSheet {
   constructor(bitmap, meta) {
     this.bitmap = bitmap;
@@ -17,14 +42,18 @@ export class SpriteSheet {
     this.animations = meta.animations;
   }
 
-  static async load(metaUrl) {
+  static async load(metaPath, resolver = new AssetResolver()) {
+    const metaUrl = resolver.resolve(metaPath);
     const metaResp = await fetch(metaUrl);
     if (!metaResp.ok) {
       throw new Error(`Failed to load sprite metadata: ${metaUrl}`);
     }
     const meta = await metaResp.json();
 
-    const imageUrl = new URL(meta.image, new URL(metaUrl, window.location.href));
+    const metaDir = metaPath.includes("/")
+      ? metaPath.slice(0, metaPath.lastIndexOf("/") + 1)
+      : "";
+    const imageUrl = resolver.resolve(metaDir + meta.image);
     const imgResp = await fetch(imageUrl);
     if (!imgResp.ok) {
       throw new Error(`Failed to load sprite image: ${imageUrl}`);

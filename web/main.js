@@ -1,8 +1,8 @@
-import { CanvasRenderer, SpriteSheet } from "./renderer.js";
+import { AssetResolver, CanvasRenderer, SpriteSheet } from "./renderer.js";
 
 const WASM_URL = "./pkg/rust_2d_game_core.wasm";
 const CONFIG_URL = "./data/config.json";
-const HERO_META_URL = "./assets/hero.json";
+const HERO_META_PATH = "hero.json";
 
 async function loadWasm(url) {
   if (WebAssembly.instantiateStreaming) {
@@ -88,11 +88,12 @@ function setupInput() {
 async function bootstrap() {
   const hud = document.getElementById("hud");
   try {
-    const [config, wasm, heroSheet] = await Promise.all([
+    const [config, wasm, assetResolver] = await Promise.all([
       fetch(CONFIG_URL).then((r) => r.json()),
       loadWasm(WASM_URL),
-      SpriteSheet.load(HERO_META_URL),
+      AssetResolver.load(),
     ]);
+    const heroSheet = await SpriteSheet.load(HERO_META_PATH, assetResolver);
 
     const worldW = config.world.width;
     const worldH = config.world.height;

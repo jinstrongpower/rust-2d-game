@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CORE_MANIFEST="$ROOT_DIR/core/Cargo.toml"
 TARGET="wasm32-unknown-unknown"
 OUT_DIR="$ROOT_DIR/web/pkg"
+PRIVATE_ASSETS_DIR="$ROOT_DIR/web/assets-private"
 
 if ! rustup target list --installed | grep -q "^${TARGET}$"; then
   echo "Installing Rust target: ${TARGET}..."
@@ -16,6 +17,31 @@ cargo build --manifest-path "$CORE_MANIFEST" --target "$TARGET" --release
 
 mkdir -p "$OUT_DIR"
 cp "$ROOT_DIR/core/target/${TARGET}/release/rust_2d_game_core.wasm" "$OUT_DIR/rust_2d_game_core.wasm"
+
+# Generate asset override manifest (zero-404 lookup for web/assets-private/)
+python3 - "$PRIVATE_ASSETS_DIR" "$OUT_DIR/assets-manifest.json" <<'PY'
+import json, pathlib, sys
+
+private_dir = pathlib.Path(sys.argv[1])
+manifest_path = pathlib.Path(sys.argv[2])
+overrides = []
+
+if private_dir.is_dir():
+    for path in sorted(private_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(private_dir)
+        # Skip git metadata and documentation files
+        if ".git" in rel.parts or rel.name in {"README.md", ".gitignore", ".gitkeep"}:
+            continue
+        overrides.append(rel.as_posix())
+
+manifest_path.write_text(
+    json.dumps({"overrides": overrides}, indent=2) + "\n",
+    encoding="utf-8",
+)
+print(f"Asset manifest generated: {manifest_path} ({len(overrides)} private overrides)")
+PY
 
 echo "Build complete: $OUT_DIR/rust_2d_game_core.wasm"
 echo "Run locally with: python3 -m http.server 8080 --directory \"$ROOT_DIR/web\""
