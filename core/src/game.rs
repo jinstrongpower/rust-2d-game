@@ -16,6 +16,8 @@ pub const ANIM_WALK: u32 = 1;
 pub const ANIM_ATTACK_1: u32 = 2;
 pub const ANIM_ATTACK_2: u32 = 3;
 pub const ANIM_ATTACK_3: u32 = 4;
+pub const ANIM_WALK_UP: u32 = 5;
+pub const ANIM_WALK_DOWN: u32 = 6;
 
 // Monster animation rows
 pub const ANIM_HURT: u32 = 1;
@@ -289,13 +291,24 @@ impl GameState {
         }
 
         if entity.vx.abs() > 0.01 || entity.vy.abs() > 0.01 {
-            entity.set_anim(ANIM_WALK);
+            let walk_anim = if entity.vy.abs() > entity.vx.abs() {
+                if entity.vy < 0.0 {
+                    ANIM_WALK_UP
+                } else {
+                    ANIM_WALK_DOWN
+                }
+            } else {
+                ANIM_WALK
+            };
+            entity.set_anim(walk_anim);
         } else {
             entity.set_anim(ANIM_IDLE);
         }
 
         let (frames, dur) = match entity.anim_id {
-            ANIM_WALK => (config.walk_frames, config.walk_frame_duration),
+            ANIM_WALK | ANIM_WALK_UP | ANIM_WALK_DOWN => {
+                (config.walk_frames, config.walk_frame_duration)
+            }
             _ => (config.idle_frames, config.idle_frame_duration),
         };
         advance_loop_anim(entity, dt, frames, dur);
