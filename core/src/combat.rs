@@ -15,6 +15,64 @@ pub struct HitFxEvent {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub struct ComboTracker {
+    pub count: u32,
+    pub max_count: u32,
+    pub timer: f32,
+    pub max_timer: f32,
+}
+
+impl Default for ComboTracker {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            max_count: 0,
+            timer: 0.0,
+            max_timer: 3.0,
+        }
+    }
+}
+
+impl ComboTracker {
+    /// Registers a landed hit, refreshes combo decay timer, and returns the damage multiplier.
+    pub fn register_hit(&mut self, is_finisher: bool) -> f32 {
+        self.count = self.count.saturating_add(1);
+        if self.count > self.max_count {
+            self.max_count = self.count;
+        }
+        self.timer = if is_finisher {
+            self.max_timer
+        } else {
+            (self.max_timer * 0.9).max(self.timer)
+        };
+        self.damage_multiplier()
+    }
+
+    /// +5% damage per combo hit, capped at +100% (2.0x).
+    pub fn damage_multiplier(&self) -> f32 {
+        let bonus = (self.count.saturating_sub(1) as f32 * 0.05).min(1.0);
+        1.0 + bonus
+    }
+
+    pub fn tick(&mut self, dt: f32) {
+        if self.count > 0 {
+            self.timer = (self.timer - dt).max(0.0);
+            if self.timer <= 0.0 {
+                self.count = 0;
+            }
+        }
+    }
+
+    pub fn timer_ratio(&self) -> f32 {
+        if self.count == 0 || self.max_timer <= 0.0 {
+            0.0
+        } else {
+            (self.timer / self.max_timer).clamp(0.0, 1.0)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct ComboSpec {
     pub anim_id: u32,
     pub duration: f32,
@@ -96,6 +154,7 @@ pub fn start_attack(attacker: &mut Entity) {
 /// Returns `(hitstop_sec, camera_shake)` if a hit occurred.
 pub fn resolve_melee_hits(
     entities: &mut [Entity],
+    combo: &mut ComboTracker,
     last_hit_fx: &mut HitFxEvent,
 ) -> Option<(f32, f32)> {
     let hero_idx = entities.iter().position(|e| e.kind == EntityKind::Hero)?;
@@ -115,6 +174,7 @@ pub fn resolve_melee_hits(
     let combo_step = hero.combo_step;
 
     let mut landed = false;
+    let mut final_damage = spec.damage;
     let mut impact_x = hero_x + facing * 32.0;
     let mut impact_y = hero_y;
 
@@ -127,7 +187,10 @@ pub fn resolve_melee_hits(
         let dy = (target.y - hero_y).abs();
         let in_front = dx * facing >= -12.0 && dx * facing <= spec.range_x;
         if in_front && dy <= spec.range_y {
-            target.hp = (target.hp - spec.damage).max(0.0);
+            let mult = combo.register_hit(combo_step >= 3);
+            let dmg = (spec.damage * mult).round();
+            final_damage = dmg;
+            target.hp = (target.hp - dmg).max(0.0);
             target.hit_flash_timer = 0.16;
             target.hurt_timer = if combo_step == 3 { 0.32 } else { 0.20 };
             target.knockback_vx = facing * spec.knockback;
@@ -149,9 +212,42 @@ pub fn resolve_melee_hits(
         last_hit_fx.x = impact_x;
         last_hit_fx.y = impact_y;
         last_hit_fx.combo_step = combo_step;
-        last_hit_fx.damage = spec.damage;
+        last_hit_fx.damage = final_damage;
         Some((spec.hitstop, spec.shake))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combo_tracker_scales_damage_tracks_max_and_resets_on_timeout() {
+        let mut combo = ComboTracker::default();
+        assert_eq!(combo.count, 0);
+        assert_eq!(combo.timer_ratio(), 0.0);
+
+        let m1 = combo.register_hit(false);
+        assert_eq!(combo.count, 1);
+        assert!((m1 - 1.0).abs() < 1e-5);
+
+        let m2 = combo.register_hit(false);
+        assert_eq!(combo.count, 2);
+        assert!((m2 - 1.05).abs() < 1e-5);
+
+        let m3 = combo.register_hit(true);
+        assert_eq!(combo.count, 3);
+        assert_eq!(combo.max_count, 3);
+        assert!((m3 - 1.10).abs() < 1e-5);
+        assert!((combo.timer_ratio() - 1.0).abs() < 1e-5);
+
+        // Expire combo timer
+        for _ in 0..35 {
+            combo.tick(0.1);
+        }
+        assert_eq!(combo.count, 0);
+        assert_eq!(combo.max_count, 3);
     }
 }

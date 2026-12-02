@@ -3,7 +3,7 @@
 //! Absolute rule: Never handle images, PNGs, or pixels here.
 //! Only manage simulation state and numeric IDs (`sprite_id`, `anim_id`, `frame_idx`).
 
-use crate::combat::{combo_spec, resolve_melee_hits, start_attack, HitFxEvent};
+use crate::combat::{combo_spec, resolve_melee_hits, start_attack, ComboTracker, HitFxEvent};
 
 pub const RENDER_RECORD_STRIDE: usize = 8;
 
@@ -164,6 +164,7 @@ pub struct GameState {
     pub tick_count: u64,
     pub hitstop_timer: f32,
     pub camera_shake: f32,
+    pub combo: ComboTracker,
     pub last_hit_fx: HitFxEvent,
 }
 
@@ -177,6 +178,7 @@ impl GameState {
             tick_count: 0,
             hitstop_timer: 0.0,
             camera_shake: 0.0,
+            combo: ComboTracker::default(),
             last_hit_fx: HitFxEvent::default(),
         }
     }
@@ -251,8 +253,13 @@ impl GameState {
             }
         }
 
-        if let Some((hitstop, shake)) = resolve_melee_hits(&mut self.entities, &mut self.last_hit_fx)
-        {
+        self.combo.tick(dt);
+
+        if let Some((hitstop, shake)) = resolve_melee_hits(
+            &mut self.entities,
+            &mut self.combo,
+            &mut self.last_hit_fx,
+        ) {
             self.hitstop_timer = hitstop;
             self.camera_shake = self.camera_shake.max(shake);
         }

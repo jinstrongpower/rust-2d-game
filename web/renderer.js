@@ -94,7 +94,7 @@ export class CanvasRenderer {
     this.ctx.imageSmoothingEnabled = false;
   }
 
-  render(renderBuffer, stride, cameraShake = 0, fx = null) {
+  render(renderBuffer, stride, cameraShake = 0, fx = null, combo = null) {
     const ctx = this.ctx;
     const scaleX = this.canvas.width / this.worldWidth;
     const scaleY = this.canvas.height / this.worldHeight;
@@ -184,7 +184,7 @@ export class CanvasRenderer {
     }
 
     if (fx) {
-      fx.render(ctx, this.worldWidth);
+      fx.render(ctx, this.worldWidth, combo);
     }
 
     ctx.restore();
