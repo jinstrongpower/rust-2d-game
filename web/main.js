@@ -1,9 +1,9 @@
-import { HorrorAudio } from "./audio.js?v=5";
-import { HitFxManager } from "./fx.js?v=5";
-import { LightingLayer } from "./lighting.js?v=5";
-import { AssetResolver, CanvasRenderer, SpriteSheet } from "./renderer.js?v=5";
+import { HorrorAudio } from "./audio.js?v=6";
+import { HitFxManager } from "./fx.js?v=6";
+import { LightingLayer } from "./lighting.js?v=6";
+import { AssetResolver, CanvasRenderer, SpriteSheet } from "./renderer.js?v=6";
 
-const BUILD_VER = new URL(import.meta.url).searchParams.get("v") || "5";
+const BUILD_VER = new URL(import.meta.url).searchParams.get("v") || "6";
 const WASM_URL = `./pkg/rust_2d_game_core.wasm?v=${encodeURIComponent(BUILD_VER)}`;
 const CONFIG_URL = `./data/config.json?v=${encodeURIComponent(BUILD_VER)}`;
 const HERO_META_PATH = "hero.json";

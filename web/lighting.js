@@ -11,12 +11,17 @@ export class LightingLayer {
   constructor(lightingCfg = {}) {
     this.canvas = document.createElement("canvas");
     this.ctx = this.canvas.getContext("2d");
+    this.mosaicSmall = document.createElement("canvas");
+    this.mosaicSmallCtx = this.mosaicSmall.getContext("2d");
+    this.mosaicCanvas = document.createElement("canvas");
+    this.mosaicCtx = this.mosaicCanvas.getContext("2d");
     this.cfg = {
       darknessAlpha: 0.92,
       flashlightRadius: 175,
       flashlightAngleDeg: 52,
       ambientRadius: 44,
       flickerIntensity: 0.15,
+      mosaicBlockSize: 7,
     };
     this.updateConfig(lightingCfg);
   }
@@ -37,6 +42,9 @@ export class LightingLayer {
     }
     if (Number.isFinite(lightingCfg.flickerIntensity)) {
       this.cfg.flickerIntensity = Math.max(0, Math.min(0.6, lightingCfg.flickerIntensity));
+    }
+    if (Number.isFinite(lightingCfg.mosaicBlockSize)) {
+      this.cfg.mosaicBlockSize = Math.max(3, Math.min(20, Math.round(lightingCfg.mosaicBlockSize)));
     }
   }
 
@@ -82,7 +90,111 @@ export class LightingLayer {
     }
   }
 
-  render(ctx, width, height, entities, stride, hud, timeSec = 0, camX = 0, camY = 0) {
+  _buildHeroSenseMosaic(ctx, heroX, heroY, radius, width, height, camX, camY, shakeX, shakeY) {
+    if (radius <= 1) return null;
+    const blockSize = this.cfg.mosaicBlockSize;
+    const gx0 = Math.floor((heroX - radius) / blockSize) * blockSize;
+    const gy0 = Math.floor((heroY - radius) / blockSize) * blockSize;
+    const gx1 = Math.ceil((heroX + radius) / blockSize) * blockSize;
+    const gy1 = Math.ceil((heroY + radius) / blockSize) * blockSize;
+    const cols = Math.max(1, Math.round((gx1 - gx0) / blockSize));
+    const rows = Math.max(1, Math.round((gy1 - gy0) / blockSize));
+    const worldW = cols * blockSize;
+    const worldH = rows * blockSize;
+
+    if (this.mosaicSmall.width !== cols || this.mosaicSmall.height !== rows) {
+      this.mosaicSmall.width = cols;
+      this.mosaicSmall.height = rows;
+    }
+    if (this.mosaicCanvas.width !== worldW || this.mosaicCanvas.height !== worldH) {
+      this.mosaicCanvas.width = worldW;
+      this.mosaicCanvas.height = worldH;
+    }
+
+    // 1. Sample crisp world scene from main canvas (before darkness) into tiny grid
+    const cw = ctx.canvas.width;
+    const ch = ctx.canvas.height;
+    const scaleX = cw / Math.max(1, width);
+    const scaleY = ch / Math.max(1, height);
+    const rawSx = (gx0 - camX + shakeX) * scaleX;
+    const rawSy = (gy0 - camY + shakeY) * scaleY;
+    const rawSw = worldW * scaleX;
+    const rawSh = worldH * scaleY;
+    const sx0 = Math.max(0, rawSx);
+    const sy0 = Math.max(0, rawSy);
+    const sx1 = Math.min(cw, rawSx + rawSw);
+    const sy1 = Math.min(ch, rawSy + rawSh);
+    const sw = sx1 - sx0;
+    const sh = sy1 - sy0;
+
+    const sctx = this.mosaicSmallCtx;
+    sctx.clearRect(0, 0, cols, rows);
+    if (sw <= 0.5 || sh <= 0.5) return null;
+    sctx.imageSmoothingEnabled = true;
+    const dx = ((sx0 - rawSx) / rawSw) * cols;
+    const dy = ((sy0 - rawSy) / rawSh) * rows;
+    const dw = (sw / rawSw) * cols;
+    const dh = (sh / rawSh) * rows;
+    sctx.drawImage(ctx.canvas, sx0, sy0, sw, sh, dx, dy, dw, dh);
+
+    // 2. Upscale back to world size with nearest-neighbor for blocky mosaic tiles
+    const mctx = this.mosaicCtx;
+    mctx.save();
+    mctx.globalCompositeOperation = "source-over";
+    mctx.clearRect(0, 0, worldW, worldH);
+    mctx.imageSmoothingEnabled = false;
+    mctx.drawImage(this.mosaicSmall, 0, 0, cols, rows, 0, 0, worldW, worldH);
+
+    // Subtle dark tint & mosaic cell borders so it reads as dark-sense mosaic
+    mctx.fillStyle = "rgba(3, 6, 14, 0.28)";
+    mctx.fillRect(0, 0, worldW, worldH);
+    mctx.strokeStyle = "rgba(3, 6, 14, 0.34)";
+    mctx.lineWidth = 1;
+    mctx.beginPath();
+    for (let x = 0; x <= worldW; x += blockSize) {
+      mctx.moveTo(x + 0.5, 0);
+      mctx.lineTo(x + 0.5, worldH);
+    }
+    for (let y = 0; y <= worldH; y += blockSize) {
+      mctx.moveTo(0, y + 0.5);
+      mctx.lineTo(worldW, y + 0.5);
+    }
+    mctx.stroke();
+
+    // 3. Mask to character-centered circle of radius = character size
+    const cx = heroX - gx0;
+    const cy = heroY - gy0;
+    mctx.globalCompositeOperation = "destination-in";
+    const circleGrad = mctx.createRadialGradient(cx, cy, radius * 0.84, cx, cy, radius);
+    circleGrad.addColorStop(0, "rgba(0, 0, 0, 1)");
+    circleGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+    mctx.fillStyle = circleGrad;
+    mctx.beginPath();
+    mctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    mctx.fill();
+
+    // 4. Mask with darkness layer so mosaic only appears in darkened areas (lit areas stay crisp)
+    const lx0 = gx0 - camX;
+    const ly0 = gy0 - camY;
+    const clx0 = Math.max(0, lx0);
+    const cly0 = Math.max(0, ly0);
+    const clx1 = Math.min(this.canvas.width, lx0 + worldW);
+    const cly1 = Math.min(this.canvas.height, ly0 + worldH);
+    const clw = clx1 - clx0;
+    const clh = cly1 - cly0;
+    if (clw > 0 && clh > 0) {
+      mctx.drawImage(
+        this.canvas,
+        clx0, cly0, clw, clh,
+        clx0 - lx0, cly0 - ly0, clw, clh
+      );
+    }
+    mctx.restore();
+
+    return { gx0, gy0, worldW, worldH };
+  }
+
+  render(ctx, width, height, entities, stride, hud, timeSec = 0, camX = 0, camY = 0, senseOpts = null) {
     if (this.cfg.darknessAlpha <= 0.01) return;
     this._ensureSize(width, height);
     const lctx = this.ctx;
@@ -99,6 +211,7 @@ export class LightingLayer {
 
     const halfRad = ((this.cfg.flashlightAngleDeg * Math.PI) / 180) * 0.5;
     const flashlights = [];
+    let heroPos = null;
 
     lctx.save();
     lctx.globalCompositeOperation = "source-over";
@@ -130,6 +243,9 @@ export class LightingLayer {
 
         const x = entities[i + 3];
         const y = entities[i + 4];
+        if (spriteId === 0) {
+          heroPos = { x, y };
+        }
         const lx = x - camX;
         const ly = y - camY;
         const aimAngle = entities[i + 8];
@@ -158,9 +274,30 @@ export class LightingLayer {
     }
     lctx.restore();
 
+    // Capture hero-centered mosaic BEFORE darkness overwrites the main canvas
+    const heroRadius = senseOpts && Number.isFinite(senseOpts.heroRadius) ? senseOpts.heroRadius : 0;
+    const shakeX = senseOpts && Number.isFinite(senseOpts.shakeX) ? senseOpts.shakeX : 0;
+    const shakeY = senseOpts && Number.isFinite(senseOpts.shakeY) ? senseOpts.shakeY : 0;
+    const mosaicRect =
+      heroPos && heroRadius > 1
+        ? this._buildHeroSenseMosaic(ctx, heroPos.x, heroPos.y, heroRadius, width, height, camX, camY, shakeX, shakeY)
+        : null;
+
     // Composite darkness mask onto world canvas at camera viewport origin
     ctx.save();
     ctx.drawImage(this.canvas, camX, camY, width, height);
+
+    // Overlay mosaic within character-size radius so nearby dark objects remain perceptible
+    if (mosaicRect) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        this.mosaicCanvas,
+        mosaicRect.gx0,
+        mosaicRect.gy0,
+        mosaicRect.worldW,
+        mosaicRect.worldH
+      );
+    }
 
     // Subtle atmospheric beam & beacon glow tints
     ctx.globalCompositeOperation = "lighter";

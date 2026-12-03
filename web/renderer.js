@@ -487,10 +487,12 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(-this.camX, -this.camY);
 
+    let shakeX = 0;
+    let shakeY = 0;
     if (cameraShake > 0.01) {
-      const ox = (Math.random() - 0.5) * 2 * cameraShake;
-      const oy = (Math.random() - 0.5) * 2 * cameraShake;
-      ctx.translate(ox, oy);
+      shakeX = (Math.random() - 0.5) * 2 * cameraShake;
+      shakeY = (Math.random() - 0.5) * 2 * cameraShake;
+      ctx.translate(shakeX, shakeY);
     }
 
     this._drawFloor(ctx);
@@ -675,6 +677,8 @@ export class CanvasRenderer {
 
     // Dynamic darkness & flashlight pass over camera viewport
     if (this.lightingLayer) {
+      const heroSheet = this.sheets.get(0);
+      const heroRadius = heroSheet ? heroSheet.drawHeight : 64;
       this.lightingLayer.render(
         ctx,
         this.viewWidth,
@@ -684,7 +688,8 @@ export class CanvasRenderer {
         hud,
         timeSec,
         this.camX,
-        this.camY
+        this.camY,
+        { heroRadius, shakeX, shakeY }
       );
     }
 
