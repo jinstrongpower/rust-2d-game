@@ -1,10 +1,10 @@
 {
   "world": {
-    "width": 640,
-    "height": 360
+    "width": 1280,
+    "height": 720
   },
   "player": {
-    "speed": 140,
+    "speed": 145,
     "sprintMultiplier": 1.55,
     "carrySlowPerItem": 0.12,
     "maxCarry": 3,
@@ -33,17 +33,17 @@
     "freezeOnLight": true,
     "fleeOnLight": false,
     "allyBotCount": 2,
-    "monsterCount": 6,
+    "monsterCount": 13,
     "includeMidBoss": true
   },
   "extraction": {
-    "roundDurationSec": 120,
+    "roundDurationSec": 180,
     "quotaTarget": 500,
-    "lootCount": 12,
+    "lootCount": 18,
     "lootBaseValue": 75,
-    "zoneX": 72,
-    "zoneY": 180,
-    "zoneRadius": 46
+    "zoneX": 110,
+    "zoneY": 360,
+    "zoneRadius": 48
   },
   "network": {
     "mode": "local_dummy",

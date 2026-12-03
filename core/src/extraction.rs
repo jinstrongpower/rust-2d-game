@@ -80,6 +80,39 @@ impl ExtractionState {
         }
     }
 
+    pub fn spawn_loot_in_rooms(&mut self, config: &GameConfig, map: &crate::map::MapLayout) {
+        self.items.clear();
+        self.next_loot_id = 1;
+        let rooms: Vec<&crate::map::Room> = map.monster_rooms().map(|(_, r)| r).collect();
+        if rooms.is_empty() {
+            self.spawn_initial_loot(config);
+            return;
+        }
+        let pad = crate::map::WALL_THICKNESS + 24.0;
+        for i in 0..config.loot_count {
+            let room = rooms[i % rooms.len()];
+            let inner_w = (room.w - pad * 2.0).max(16.0);
+            let inner_h = (room.h - pad * 2.0).max(16.0);
+            let x = room.x + pad + self.next_rand_f32() * inner_w;
+            let y = room.y + pad + self.next_rand_f32() * inner_h;
+            let mult = 0.8 + self.next_rand_f32() * 0.6;
+            let value = ((config.loot_base_value * mult) / 5.0).round().max(1.0) * 5.0;
+            let id = self.next_loot_id;
+            self.next_loot_id += 1;
+            self.items.push(LootItem {
+                id,
+                x,
+                y,
+                vx: 0.0,
+                vy: 0.0,
+                flight_timer: 0.0,
+                value,
+                state: LOOT_STATE_GROUND,
+                carrier_id: 0,
+            });
+        }
+    }
+
     pub fn spawn_extra_loot(&mut self, config: &GameConfig) -> u32 {
         let margin = 32.0;
         let min_x = (config.zone_x + config.zone_radius + 36.0).min(config.world_width * 0.45);

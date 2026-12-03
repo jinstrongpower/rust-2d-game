@@ -6,20 +6,27 @@
 pub use crate::config::GameConfig;
 pub use crate::entity::*;
 
+use std::f32::consts::PI;
+
 use crate::ai::{update_ally_ai, update_monster_ai, REVIVE_RANGE};
-use crate::combat::{resolve_melee_hits, start_attack, ComboTracker, HitFxEvent};
+use crate::combat::{start_attack, ComboTracker, HitFxEvent};
 use crate::extraction::{ExtractionState, ROUND_LOST, ROUND_PLAYING, ROUND_WON};
+use crate::map::{MapLayout, WALL_THICKNESS};
 use crate::noise::NoiseSystem;
+use crate::rock::RockSystem;
 
 const HERO_PICKUP_RANGE: f32 = 44.0;
 const PING_DURATION_SEC: f32 = 4.0;
+const ENTITY_WALL_RADIUS: f32 = 12.0;
 
 #[derive(Debug, Clone)]
 pub struct GameState {
     pub config: GameConfig,
+    pub map: MapLayout,
     pub entities: Vec<Entity>,
     pub noise: NoiseSystem,
     pub extraction: ExtractionState,
+    pub rocks: RockSystem,
     pub ping: Option<PingState>,
     pub next_entity_id: u32,
     pub tick_count: u64,
@@ -31,11 +38,14 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(config: GameConfig) -> Self {
+        let map = MapLayout::generate(config.world_width, config.world_height);
         let mut state = Self {
             config,
+            map,
             entities: Vec::new(),
             noise: NoiseSystem::default(),
             extraction: ExtractionState::new(&config, 1),
+            rocks: RockSystem::default(),
             ping: None,
             next_entity_id: 2,
             tick_count: 0,
@@ -55,7 +65,14 @@ impl GameState {
         self.hitstop_timer = 0.0;
         self.camera_shake = 0.0;
         self.combo = ComboTracker::default();
+        self.map = MapLayout::generate(self.config.world_width, self.config.world_height);
         self.extraction = ExtractionState::new(&self.config, round);
+        self.extraction.spawn_loot_in_rooms(&self.config, &self.map);
+        {
+            let map = &self.map;
+            let extraction = &mut self.extraction;
+            self.rocks = RockSystem::spawn_for_map(map, &mut || extraction.next_rand_f32());
+        }
 
         let hx = self.config.zone_x.clamp(28.0, self.config.world_width - 28.0);
         let hy = self.config.zone_y.clamp(28.0, self.config.world_height - 28.0);
@@ -70,11 +87,26 @@ impl GameState {
             self.entities.push(Entity::new_ally(id, ax, ay));
         }
 
-        for _ in 0..self.config.monster_count {
-            self.spawn_monster_internal(false);
+        // Spawn monsters inside each room with count varying by room size
+        if self.config.monster_count > 0 {
+            let room_specs: Vec<(usize, f32, f32, f32, f32, usize)> = self
+                .map
+                .monster_rooms()
+                .map(|(idx, r)| (idx, r.x, r.y, r.w, r.h, r.monster_quota))
+                .collect();
+            for (room_idx, rx, ry, rw, rh, quota) in room_specs {
+                for _ in 0..quota {
+                    self.spawn_monster_in_room(room_idx, rx, ry, rw, rh, false);
+                }
+            }
         }
         if self.config.include_mid_boss {
-            self.spawn_monster_internal(true);
+            if let Some((room_idx, room)) = self.map.largest_monster_room() {
+                let (rx, ry, rw, rh) = (room.x, room.y, room.w, room.h);
+                self.spawn_monster_in_room(room_idx, rx, ry, rw, rh, true);
+            } else {
+                self.spawn_monster_internal(true);
+            }
         }
     }
 
@@ -84,22 +116,64 @@ impl GameState {
         id
     }
 
+    fn spawn_monster_in_room(
+        &mut self,
+        room_idx: usize,
+        rx: f32,
+        ry: f32,
+        rw: f32,
+        rh: f32,
+        is_boss: bool,
+    ) {
+        let pad = WALL_THICKNESS + 28.0;
+        let inner_w = (rw - pad * 2.0).max(12.0);
+        let inner_h = (rh - pad * 2.0).max(12.0);
+        let x = if is_boss {
+            rx + rw * 0.5
+        } else {
+            rx + pad + self.extraction.next_rand_f32() * inner_w
+        };
+        let y = if is_boss {
+            ry + rh * 0.5
+        } else {
+            ry + pad + self.extraction.next_rand_f32() * inner_h
+        };
+        let id = self.alloc_entity_id();
+        let mut entity = if is_boss {
+            Entity::new_mid_boss(id, x, y)
+        } else {
+            Entity::new_monster(id, x, y)
+        };
+        entity.home_room_id = room_idx as i32;
+        entity.wander_angle = self.extraction.next_rand_f32() * 2.0 * PI;
+        entity.wander_timer = 0.4 + self.extraction.next_rand_f32() * 1.6;
+        self.entities.push(entity);
+    }
+
     fn spawn_monster_internal(&mut self, is_boss: bool) {
+        let rooms: Vec<(usize, f32, f32, f32, f32)> = self
+            .map
+            .monster_rooms()
+            .map(|(idx, r)| (idx, r.x, r.y, r.w, r.h))
+            .collect();
+        if !rooms.is_empty() {
+            let pick = if is_boss {
+                rooms.len() - 1
+            } else {
+                ((self.extraction.next_rand_f32() * rooms.len() as f32) as usize)
+                    .min(rooms.len() - 1)
+            };
+            let (idx, rx, ry, rw, rh) = rooms[pick];
+            self.spawn_monster_in_room(idx, rx, ry, rw, rh, is_boss);
+            return;
+        }
         let margin = 28.0;
         let min_x = (self.config.zone_x + self.config.zone_radius + 95.0)
             .min(self.config.world_width * 0.55);
         let max_x = (self.config.world_width - margin).max(min_x + 10.0);
         let max_y = (self.config.world_height - margin).max(margin + 10.0);
-        let x = if is_boss {
-            (self.config.world_width * 0.84).clamp(min_x, max_x)
-        } else {
-            min_x + self.extraction.next_rand_f32() * (max_x - min_x)
-        };
-        let y = if is_boss {
-            (self.config.world_height * 0.55).clamp(margin, max_y)
-        } else {
-            margin + self.extraction.next_rand_f32() * (max_y - margin)
-        };
+        let x = min_x + self.extraction.next_rand_f32() * (max_x - min_x);
+        let y = margin + self.extraction.next_rand_f32() * (max_y - margin);
         let id = self.alloc_entity_id();
         let entity = if is_boss {
             Entity::new_mid_boss(id, x, y)
@@ -265,9 +339,70 @@ impl GameState {
             }
         }
 
-        // 3. Pick up nearest ground loot
-        self.extraction
+        // 3. Pick up nearest ground rock or loot (prefer whichever is closer)
+        let nearest_loot_sq = self
+            .extraction
+            .nearest_ground_loot(hx, hy)
+            .map(|(lx, ly)| (lx - hx).powi(2) + (ly - hy).powi(2));
+        let nearest_rock_sq = self
+            .rocks
+            .rocks
+            .iter()
+            .filter(|r| r.state == crate::rock::ROCK_STATE_GROUND)
+            .map(|r| (r.x - hx).powi(2) + (r.y - hy).powi(2))
+            .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+
+        let rock_closer = match (nearest_rock_sq, nearest_loot_sq) {
+            (Some(rsq), Some(lsq)) => rsq <= lsq,
+            (Some(_), None) => true,
+            _ => false,
+        };
+
+        if rock_closer {
+            if self.rocks.pickup_nearest(1, hx, hy, HERO_PICKUP_RANGE) {
+                return true;
+            }
+            return self.extraction.pickup_nearest(
+                1,
+                hx,
+                hy,
+                HERO_PICKUP_RANGE,
+                self.config.max_carry,
+            );
+        }
+
+        if self
+            .extraction
             .pickup_nearest(1, hx, hy, HERO_PICKUP_RANGE, self.config.max_carry)
+        {
+            return true;
+        }
+        self.rocks.pickup_nearest(1, hx, hy, HERO_PICKUP_RANGE)
+    }
+
+    pub fn player_throw_rock(&mut self) -> bool {
+        let Some((hx, hy, aim, downed)) = self
+            .entities
+            .iter()
+            .find(|e| e.kind == EntityKind::Hero)
+            .map(|e| (e.x, e.y, e.aim_angle, e.downed))
+        else {
+            return false;
+        };
+        if downed {
+            return false;
+        }
+        if self.rocks.throw_one(1, hx, hy, aim) {
+            if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
+                if hero.attack_timer <= 0.0 {
+                    start_attack(hero);
+                }
+            }
+            self.noise.emit(hx, hy, self.config.attack_radius * 0.65);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn player_throw_loot(&mut self) -> bool {
@@ -282,7 +417,10 @@ impl GameState {
         if downed {
             return false;
         }
-        self.extraction.throw_one(1, hx, hy, aim)
+        if self.extraction.throw_one(1, hx, hy, aim) {
+            return true;
+        }
+        self.player_throw_rock()
     }
 
     pub fn player_ping(&mut self, kind: u32) {
@@ -299,47 +437,54 @@ impl GameState {
 
     pub fn apply_input(&mut self, entity_id: u32, input: PlayerInput) {
         let (carried_count, _) = self.extraction.carried_by(entity_id);
-        let Some(entity) = self.entities.iter_mut().find(|e| e.id == entity_id) else {
-            return;
-        };
-        if entity.downed {
-            entity.vx = 0.0;
-            entity.vy = 0.0;
-            return;
-        }
+        let mut throw_rock_req = None;
+        {
+            let Some(entity) = self.entities.iter_mut().find(|e| e.id == entity_id) else {
+                return;
+            };
+            if entity.downed {
+                entity.vx = 0.0;
+                entity.vy = 0.0;
+                return;
+            }
 
-        let mut dx = input.move_x.clamp(-1.0, 1.0);
-        let mut dy = input.move_y.clamp(-1.0, 1.0);
-        let len_sq = dx * dx + dy * dy;
-        if len_sq > 1.0 {
-            let inv_len = len_sq.sqrt().recip();
-            dx *= inv_len;
-            dy *= inv_len;
-        }
+            let mut dx = input.move_x.clamp(-1.0, 1.0);
+            let mut dy = input.move_y.clamp(-1.0, 1.0);
+            let len_sq = dx * dx + dy * dy;
+            if len_sq > 1.0 {
+                let inv_len = len_sq.sqrt().recip();
+                dx *= inv_len;
+                dy *= inv_len;
+            }
 
-        let sprint_mult = if entity.sprinting { self.config.sprint_multiplier } else { 1.0 };
-        let weight_mult = (1.0 - carried_count as f32 * self.config.carry_slow_per_item).max(0.35);
-        let attack_mult = if entity.attack_timer > 0.0 { 0.3 } else { 1.0 };
-        let speed = self.config.player_speed * sprint_mult * weight_mult * attack_mult;
-        entity.vx = dx * speed;
-        entity.vy = dy * speed;
+            let sprint_mult = if entity.sprinting { self.config.sprint_multiplier } else { 1.0 };
+            let weight_mult = (1.0 - carried_count as f32 * self.config.carry_slow_per_item).max(0.35);
+            let attack_mult = if entity.attack_timer > 0.0 { 0.45 } else { 1.0 };
+            let speed = self.config.player_speed * sprint_mult * weight_mult * attack_mult;
+            entity.vx = dx * speed;
+            entity.vy = dy * speed;
 
-        if entity.attack_timer <= 0.0 && (dx.abs() > 0.01 || dy.abs() > 0.01) {
-            if dy.abs() > dx.abs() {
-                entity.facing = if dy < 0.0 { Facing::Up } else { Facing::Down };
-            } else {
-                entity.facing = Facing::Side;
-                if dx < -0.01 { entity.flip_x = true; } else if dx > 0.01 { entity.flip_x = false; }
+            if entity.attack_timer <= 0.0 && (dx.abs() > 0.01 || dy.abs() > 0.01) {
+                if dy.abs() > dx.abs() {
+                    entity.facing = if dy < 0.0 { Facing::Up } else { Facing::Down };
+                } else {
+                    entity.facing = Facing::Side;
+                    if dx < -0.01 { entity.flip_x = true; } else if dx > 0.01 { entity.flip_x = false; }
+                }
+            }
+
+            // Attack button throws a picked-up rock instead of dealing continuous melee damage
+            if input.attack && entity.attack_timer <= 0.0 {
+                throw_rock_req = Some((entity.x, entity.y, entity.aim_angle));
             }
         }
 
-        if input.attack {
-            if entity.attack_timer <= 0.0 {
-                start_attack(entity);
-                let (ax, ay) = (entity.x, entity.y);
-                self.noise.emit(ax, ay, self.config.attack_radius);
-            } else {
-                entity.queued_attack = true;
+        if let Some((hx, hy, aim)) = throw_rock_req {
+            if self.rocks.throw_one(entity_id, hx, hy, aim) {
+                if let Some(entity) = self.entities.iter_mut().find(|e| e.id == entity_id) {
+                    start_attack(entity);
+                }
+                self.noise.emit(hx, hy, self.config.attack_radius * 0.65);
             }
         }
     }
@@ -362,11 +507,18 @@ impl GameState {
         }
 
         self.noise.tick(dt, self.config.noise_decay_per_sec);
-        update_monster_ai(&mut self.entities, &self.config, &self.noise, dt);
+        update_monster_ai(
+            &mut self.entities,
+            &self.config,
+            &self.map,
+            &self.noise,
+            self.tick_count,
+            dt,
+        );
         update_ally_ai(&mut self.entities, &mut self.extraction, &self.config, self.ping, dt);
         self.tick_hero_revive_channel(dt);
 
-        let margin = 24.0;
+        let margin = 20.0;
         let max_x = (self.config.world_width - margin).max(margin);
         let max_y = (self.config.world_height - margin).max(margin);
         let config = self.config;
@@ -379,6 +531,8 @@ impl GameState {
             if !entity.downed {
                 entity.x = (entity.x + (entity.vx + entity.knockback_vx) * dt).clamp(margin, max_x);
                 entity.y = (entity.y + (entity.vy + entity.knockback_vy) * dt).clamp(margin, max_y);
+                let radius = if entity.is_mid_boss() { 16.0 } else { ENTITY_WALL_RADIUS };
+                self.map.resolve_circle_collision(&mut entity.x, &mut entity.y, radius);
             }
             let damp = (1.0 - dt * 11.0).max(0.0);
             entity.knockback_vx *= damp;
@@ -397,9 +551,15 @@ impl GameState {
         self.extraction.tick(dt, &self.config, &self.entities, &mut self.noise);
         self.combo.tick(dt);
 
-        if let Some((hitstop, shake)) =
-            resolve_melee_hits(&mut self.entities, &mut self.combo, &mut self.last_hit_fx)
-        {
+        // Thrown rocks stun monsters for 2.0s on impact (no continuous melee damage)
+        if let Some((hitstop, shake)) = self.rocks.tick(
+            dt,
+            &self.config,
+            &self.map,
+            &mut self.entities,
+            &mut self.noise,
+            &mut self.last_hit_fx,
+        ) {
             self.hitstop_timer = hitstop;
             self.camera_shake = self.camera_shake.max(shake);
         }
@@ -488,6 +648,7 @@ impl GameState {
             if entity.frozen_by_light { flags |= FLAG_FROZEN_BY_LIGHT; }
             if self.extraction.carried_by(entity.id).0 > 0 { flags |= FLAG_CARRYING_LOOT; }
             if entity.ping_timer > 0.0 { flags |= FLAG_PING_ACTIVE; }
+            if entity.stun_timer > 0.0 { flags |= FLAG_STUNNED; }
 
             out.push(entity.sprite_id as f32);
             out.push(entity.anim_id as f32);
@@ -502,7 +663,7 @@ impl GameState {
         }
     }
 
-    /// Writes fixed 14-float HUD buffer matching `docs/horror_coop_spec.md`.
+    /// Writes fixed 15-float HUD buffer (indices 0..13 + 14 = hero carried rocks).
     pub fn write_hud_buffer(&self, out: &mut [f32; HUD_BUFFER_LEN]) {
         let hero = self.entities.iter().find(|e| e.kind == EntityKind::Hero);
         let (hx, hy) = hero.map(|h| (h.x, h.y)).unwrap_or((0.0, 0.0));
@@ -546,5 +707,6 @@ impl GameState {
         out[11] = self.extraction.round_status as f32;
         out[12] = ally_alive as f32;
         out[13] = ally_total as f32;
+        out[14] = self.rocks.carried_count(1) as f32;
     }
 }

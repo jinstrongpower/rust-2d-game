@@ -10,7 +10,9 @@ pub mod dummy_server;
 pub mod entity;
 pub mod extraction;
 pub mod game;
+pub mod map;
 pub mod noise;
+pub mod rock;
 
 #[cfg(test)]
 mod tests;
@@ -21,12 +23,17 @@ use std::sync::{Mutex, OnceLock};
 use dummy_server::{DummyServer, Transport};
 use extraction::LOOT_RECORD_STRIDE;
 use game::{GameConfig, PlayerInput, HUD_BUFFER_LEN, RENDER_RECORD_STRIDE};
+use map::{ROOM_RECORD_STRIDE, WALL_RECORD_STRIDE};
 use noise::NOISE_RECORD_STRIDE;
+use rock::ROCK_RECORD_STRIDE;
 
 struct Engine {
     server: DummyServer,
     render_buffer: Vec<f32>,
     loot_buffer: Vec<f32>,
+    rock_buffer: Vec<f32>,
+    room_buffer: Vec<f32>,
+    wall_buffer: Vec<f32>,
     noise_buffer: Vec<f32>,
     hud_buffer: [f32; HUD_BUFFER_LEN],
 }
@@ -45,6 +52,9 @@ impl Engine {
             server,
             render_buffer: Vec::new(),
             loot_buffer: Vec::new(),
+            rock_buffer: Vec::new(),
+            room_buffer: Vec::new(),
+            wall_buffer: Vec::new(),
             noise_buffer: Vec::new(),
             hud_buffer: [0.0; HUD_BUFFER_LEN],
         };
@@ -55,6 +65,9 @@ impl Engine {
     fn sync_buffers(&mut self) {
         self.server.state.write_render_buffer(&mut self.render_buffer);
         self.server.state.extraction.write_buffer(&mut self.loot_buffer);
+        self.server.state.rocks.write_buffer(&mut self.rock_buffer);
+        self.server.state.map.write_room_buffer(&mut self.room_buffer);
+        self.server.state.map.write_wall_buffer(&mut self.wall_buffer);
         self.server.state.noise.write_buffer(&mut self.noise_buffer);
         self.server.state.write_hud_buffer(&mut self.hud_buffer);
     }
@@ -63,7 +76,7 @@ impl Engine {
 static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
 
 fn engine() -> &'static Mutex<Engine> {
-    ENGINE.get_or_init(|| Mutex::new(Engine::new(640.0, 360.0)))
+    ENGINE.get_or_init(|| Mutex::new(Engine::new(1280.0, 720.0)))
 }
 
 // --- Memory & Config Hot-Reload ---
@@ -164,6 +177,14 @@ pub extern "C" fn player_throw_loot() -> u32 {
 }
 
 #[no_mangle]
+pub extern "C" fn player_throw_rock() -> u32 {
+    let mut guard = engine().lock().expect("engine mutex poisoned");
+    let thrown = guard.server.state.player_throw_rock();
+    guard.sync_buffers();
+    u32::from(thrown)
+}
+
+#[no_mangle]
 pub extern "C" fn player_ping(kind: u32) {
     let mut guard = engine().lock().expect("engine mutex poisoned");
     guard.server.state.player_ping(kind);
@@ -238,6 +259,51 @@ pub extern "C" fn loot_buffer_len() -> usize {
 #[no_mangle]
 pub extern "C" fn loot_record_stride() -> usize {
     LOOT_RECORD_STRIDE
+}
+
+#[no_mangle]
+pub extern "C" fn rock_buffer_ptr() -> *const f32 {
+    engine().lock().expect("engine mutex poisoned").rock_buffer.as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn rock_buffer_len() -> usize {
+    engine().lock().expect("engine mutex poisoned").rock_buffer.len()
+}
+
+#[no_mangle]
+pub extern "C" fn rock_record_stride() -> usize {
+    ROCK_RECORD_STRIDE
+}
+
+#[no_mangle]
+pub extern "C" fn room_buffer_ptr() -> *const f32 {
+    engine().lock().expect("engine mutex poisoned").room_buffer.as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn room_buffer_len() -> usize {
+    engine().lock().expect("engine mutex poisoned").room_buffer.len()
+}
+
+#[no_mangle]
+pub extern "C" fn room_record_stride() -> usize {
+    ROOM_RECORD_STRIDE
+}
+
+#[no_mangle]
+pub extern "C" fn wall_buffer_ptr() -> *const f32 {
+    engine().lock().expect("engine mutex poisoned").wall_buffer.as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn wall_buffer_len() -> usize {
+    engine().lock().expect("engine mutex poisoned").wall_buffer.len()
+}
+
+#[no_mangle]
+pub extern "C" fn wall_record_stride() -> usize {
+    WALL_RECORD_STRIDE
 }
 
 #[no_mangle]

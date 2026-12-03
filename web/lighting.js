@@ -82,7 +82,7 @@ export class LightingLayer {
     }
   }
 
-  render(ctx, width, height, entities, stride, hud, timeSec = 0) {
+  render(ctx, width, height, entities, stride, hud, timeSec = 0, camX = 0, camY = 0) {
     if (this.cfg.darknessAlpha <= 0.01) return;
     this._ensureSize(width, height);
     const lctx = this.ctx;
@@ -119,7 +119,7 @@ export class LightingLayer {
       zoneR = hud[8];
       quotaMet = hud[2] >= hud[3] && hud[3] > 0;
       const pulse = 0.94 + 0.06 * Math.sin(timeSec * 3.2);
-      this._punchRadial(lctx, zoneX, zoneY, zoneR * 1.45 * pulse, 0.72);
+      this._punchRadial(lctx, zoneX - camX, zoneY - camY, zoneR * 1.45 * pulse, 0.72);
     }
 
     // Hero (0) & AllyBot (3) ambient + flashlight cutouts
@@ -130,13 +130,15 @@ export class LightingLayer {
 
         const x = entities[i + 3];
         const y = entities[i + 4];
+        const lx = x - camX;
+        const ly = y - camY;
         const aimAngle = entities[i + 8];
         const flags = entities[i + 9] | 0;
         const isDowned = (flags & FLAG_DOWNED) !== 0;
         const lightOn = (flags & FLAG_FLASHLIGHT_ON) !== 0;
 
         if (isDowned) {
-          this._punchRadial(lctx, x, y, this.cfg.ambientRadius * 0.45, 0.45);
+          this._punchRadial(lctx, lx, ly, this.cfg.ambientRadius * 0.45, 0.45);
           continue;
         }
 
@@ -145,20 +147,20 @@ export class LightingLayer {
           ? Math.max(0.6, 1 - Math.max(0, Math.sin(timeSec * 23.7 + i)) * this.cfg.flickerIntensity)
           : flicker;
         const ambR = this.cfg.ambientRadius * (isAlly ? 0.82 : 1.0) * entityFlicker;
-        this._punchRadial(lctx, x, y, ambR, 0.95);
+        this._punchRadial(lctx, lx, ly, ambR, 0.95);
 
         if (lightOn) {
           const flR = this.cfg.flashlightRadius * (isAlly ? 0.82 : 1.0) * entityFlicker;
-          this._punchCone(lctx, x, y, flR, aimAngle, halfRad);
+          this._punchCone(lctx, lx, ly, flR, aimAngle, halfRad);
           flashlights.push({ x, y, r: flR, aimAngle, isAlly });
         }
       }
     }
     lctx.restore();
 
-    // Composite darkness mask onto world canvas
+    // Composite darkness mask onto world canvas at camera viewport origin
     ctx.save();
-    ctx.drawImage(this.canvas, 0, 0, width, height);
+    ctx.drawImage(this.canvas, camX, camY, width, height);
 
     // Subtle atmospheric beam & beacon glow tints
     ctx.globalCompositeOperation = "lighter";

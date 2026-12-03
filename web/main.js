@@ -1,9 +1,9 @@
-import { HorrorAudio } from "./audio.js?v=4";
-import { HitFxManager } from "./fx.js?v=4";
-import { LightingLayer } from "./lighting.js?v=4";
-import { AssetResolver, CanvasRenderer, SpriteSheet } from "./renderer.js?v=4";
+import { HorrorAudio } from "./audio.js?v=5";
+import { HitFxManager } from "./fx.js?v=5";
+import { LightingLayer } from "./lighting.js?v=5";
+import { AssetResolver, CanvasRenderer, SpriteSheet } from "./renderer.js?v=5";
 
-const BUILD_VER = new URL(import.meta.url).searchParams.get("v") || "4";
+const BUILD_VER = new URL(import.meta.url).searchParams.get("v") || "5";
 const WASM_URL = `./pkg/rust_2d_game_core.wasm?v=${encodeURIComponent(BUILD_VER)}`;
 const CONFIG_URL = `./data/config.json?v=${encodeURIComponent(BUILD_VER)}`;
 const HERO_META_PATH = "hero.json";
@@ -167,13 +167,16 @@ function setupInput(canvas, worldW, worldH, callbacks) {
     keys.delete(e.code);
   });
 
-  // Mouse aim & click attack on canvas
+  // Mouse aim & click rock throw on canvas
   const updateMouseAim = (ev) => {
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+    const vp = callbacks.getViewport
+      ? callbacks.getViewport()
+      : { x: 0, y: 0, w: worldW, h: worldH };
     pointerWorld = {
-      x: ((ev.clientX - rect.left) / rect.width) * worldW,
-      y: ((ev.clientY - rect.top) / rect.height) * worldH,
+      x: vp.x + ((ev.clientX - rect.left) / rect.width) * vp.w,
+      y: vp.y + ((ev.clientY - rect.top) / rect.height) * vp.h,
     };
     lastMouseTime = performance.now();
   };
@@ -375,6 +378,7 @@ async function bootstrap() {
     const elQuota = document.getElementById("hud-quota");
     const elQuotaFill = document.getElementById("hud-quota-fill");
     const elCarried = document.getElementById("hud-carried");
+    const elRocks = document.getElementById("hud-rocks");
     const elAllies = document.getElementById("hud-allies");
     const elDanger = document.getElementById("hud-danger");
     const btnMute = document.getElementById("btn-mute");
@@ -412,6 +416,14 @@ async function bootstrap() {
     }
 
     const input = setupInput(canvas, worldW, worldH, {
+      getViewport() {
+        return {
+          x: renderer.camX,
+          y: renderer.camY,
+          w: renderer.viewWidth,
+          h: renderer.viewHeight,
+        };
+      },
       onGesture() {
         audio.unlock();
         fx.unlockAudio();
@@ -464,8 +476,12 @@ async function bootstrap() {
 
     const stride = wasm.render_record_stride();
     const lootStride = wasm.loot_record_stride();
+    const rockStride = wasm.rock_record_stride ? wasm.rock_record_stride() : 4;
+    const roomStride = wasm.room_record_stride ? wasm.room_record_stride() : 6;
+    const wallStride = wasm.wall_record_stride ? wasm.wall_record_stride() : 4;
     const noiseStride = wasm.noise_record_stride();
     let lastHitSeq = wasm.hit_fx_seq();
+    let lastRocksCarried = 0;
     let lastTime = performance.now();
 
     function updateDomHud(hud) {
@@ -479,6 +495,7 @@ async function bootstrap() {
       const roundStatus = hud[11] | 0;
       const allyAlive = Math.round(hud[12]);
       const allyTotal = Math.round(hud[13]);
+      const rocksCarried = hud.length >= 15 ? Math.round(hud[14]) : 0;
       const maxCarry = runtimeConfig.player ? runtimeConfig.player.maxCarry : 3;
       const hbDist = runtimeConfig.lighting ? runtimeConfig.lighting.heartbeatDistance : 150;
 
@@ -493,6 +510,7 @@ async function bootstrap() {
         elQuotaFill.classList.toggle("met", banked >= quota);
       }
       if (elCarried) elCarried.textContent = `BAG ${carriedCount}/${maxCarry} ($${carriedVal})`;
+      if (elRocks) elRocks.textContent = `ROCK ${rocksCarried}/3`;
       if (elAllies) elAllies.textContent = `ALLY ${allyAlive}/${allyTotal}`;
       if (elDanger) {
         const hot = roundStatus === 0 && nearestDist < hbDist;
@@ -564,8 +582,23 @@ async function bootstrap() {
       const mem = wasm.memory.buffer;
       const renderBuffer = new Float32Array(mem, wasm.render_buffer_ptr(), wasm.render_buffer_len());
       const lootBuffer = new Float32Array(mem, wasm.loot_buffer_ptr(), wasm.loot_buffer_len());
+      const rockBuffer = wasm.rock_buffer_ptr
+        ? new Float32Array(mem, wasm.rock_buffer_ptr(), wasm.rock_buffer_len())
+        : null;
+      const roomBuffer = wasm.room_buffer_ptr
+        ? new Float32Array(mem, wasm.room_buffer_ptr(), wasm.room_buffer_len())
+        : null;
+      const wallBuffer = wasm.wall_buffer_ptr
+        ? new Float32Array(mem, wasm.wall_buffer_ptr(), wasm.wall_buffer_len())
+        : null;
       const noiseBuffer = new Float32Array(mem, wasm.noise_buffer_ptr(), wasm.noise_buffer_len());
       const hudBuffer = new Float32Array(mem, wasm.hud_buffer_ptr(), wasm.hud_buffer_len());
+
+      const curRocks = hudBuffer.length >= 15 ? Math.round(hudBuffer[14]) : 0;
+      if (attack && curRocks < lastRocksCarried) {
+        audio.playThrow();
+      }
+      lastRocksCarried = curRocks;
 
       // Track hero position for aim & pings
       for (let i = 0; i + stride <= renderBuffer.length; i += stride) {
@@ -588,6 +621,12 @@ async function bootstrap() {
       renderer.render(renderBuffer, stride, wasm.camera_shake(), fx, combo, {
         loot: lootBuffer,
         lootStride,
+        rocks: rockBuffer,
+        rockStride,
+        rooms: roomBuffer,
+        roomStride,
+        walls: wallBuffer,
+        wallStride,
         noise: noiseBuffer,
         noiseStride,
         hud: hudBuffer,

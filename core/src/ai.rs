@@ -6,6 +6,7 @@ use std::f32::consts::PI;
 use crate::config::GameConfig;
 use crate::extraction::ExtractionState;
 use crate::game::{Entity, EntityKind, Facing, PingState};
+use crate::map::{MapLayout, WALL_THICKNESS};
 use crate::noise::NoiseSystem;
 
 pub const MONSTER_CHASE_SPEED: f32 = 78.0;
@@ -24,6 +25,16 @@ const MID_BOSS_DAMAGE: f32 = 50.0;
 const MONSTER_SEPARATION_RADIUS: f32 = 24.0;
 const BOSS_SEPARATION_RADIUS: f32 = 36.0;
 const SEPARATION_STRENGTH: f32 = 65.0;
+const WANDER_SPEED_RATIO: f32 = 0.55;
+
+fn hash_unit(seed: u64) -> f32 {
+    let mut x = seed ^ 0x9E37_79B9_7F4A_7C15;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 31;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 32;
+    ((x & 0xFFFF_FFFF) as f32) / (u32::MAX as f32)
+}
 
 fn wrap_angle(mut a: f32) -> f32 {
     while a > PI {
@@ -55,11 +66,14 @@ pub fn is_in_flashlight_cone(
     wrap_angle(angle - aim_angle).abs() <= half_angle_rad
 }
 
-/// Updates monster AI: flashlight freeze/flee, noise hearing aggro, close pursuit, and melee.
+/// Updates monster AI: rock stun lock, flashlight cone freeze/flee, noise hearing aggro,
+/// close pursuit/melee, and random in-room wandering.
 pub fn update_monster_ai(
     entities: &mut [Entity],
     config: &GameConfig,
+    map: &MapLayout,
     noise: &NoiseSystem,
+    tick_count: u64,
     dt: f32,
 ) {
     let half_cone = (config.flashlight_angle_deg * 0.5).to_radians();
@@ -99,6 +113,13 @@ pub fn update_monster_ai(
             continue;
         }
         entity.melee_cooldown = (entity.melee_cooldown - dt).max(0.0);
+        if entity.stun_timer > 0.0 {
+            entity.stun_timer = (entity.stun_timer - dt).max(0.0);
+            entity.vx = 0.0;
+            entity.vy = 0.0;
+            entity.frozen_by_light = false;
+            continue;
+        }
         if entity.hp <= 0.0 || entity.hurt_timer > 0.0 {
             entity.vx = 0.0;
             entity.vy = 0.0;
@@ -174,10 +195,12 @@ pub fn update_monster_ai(
 
         let mut desired_vx = 0.0f32;
         let mut desired_vy = 0.0f32;
+        let mut engaged = false;
 
         if let Some((ti, tx, ty, d_sq)) = closest_target {
             let dist = d_sq.sqrt();
             if dist <= close_aggro_range {
+                engaged = true;
                 let dx = tx - entity.x;
                 let dy = ty - entity.y;
                 if dx.abs() > 1.0 {
@@ -193,6 +216,7 @@ pub fn update_monster_ai(
                     pending_hits.push((ti, dmg));
                 }
             } else if entity.investigate_timer > 0.0 {
+                engaged = true;
                 entity.investigate_timer = (entity.investigate_timer - dt).max(0.0);
                 let dx = entity.investigate_x - entity.x;
                 let dy = entity.investigate_y - entity.y;
@@ -207,6 +231,44 @@ pub fn update_monster_ai(
                 } else {
                     entity.investigate_timer = 0.0;
                 }
+            }
+        }
+
+        // 3b. Random in-room wandering when not chasing or investigating
+        if !engaged {
+            entity.wander_timer -= dt;
+            let room_opt = if entity.home_room_id >= 0 {
+                map.rooms.get(entity.home_room_id as usize)
+            } else {
+                None
+            };
+            let seed_base = tick_count
+                .wrapping_mul(31)
+                .wrapping_add((entity.id as u64).wrapping_mul(1_000_003));
+
+            if let Some(room) = room_opt {
+                let pad = WALL_THICKNESS + 24.0;
+                if !room.contains_padded(entity.x, entity.y, pad) {
+                    // Steer back toward room interior with slight random jitter
+                    let (cx, cy) = room.center();
+                    let jitter = (hash_unit(seed_base) - 0.5) * 0.9;
+                    entity.wander_angle = (cy - entity.y).atan2(cx - entity.x) + jitter;
+                    entity.wander_timer = 1.0 + hash_unit(seed_base.wrapping_add(7)) * 1.2;
+                } else if entity.wander_timer <= 0.0 {
+                    entity.wander_angle = hash_unit(seed_base) * 2.0 * PI;
+                    entity.wander_timer = 1.2 + hash_unit(seed_base.wrapping_add(13)) * 1.8;
+                }
+            } else if entity.wander_timer <= 0.0 {
+                entity.wander_angle = hash_unit(seed_base) * 2.0 * PI;
+                entity.wander_timer = 1.2 + hash_unit(seed_base.wrapping_add(13)) * 1.8;
+            }
+
+            let wander_speed = speed * WANDER_SPEED_RATIO;
+            desired_vx = entity.wander_angle.cos() * wander_speed;
+            desired_vy = entity.wander_angle.sin() * wander_speed;
+            entity.aim_angle = entity.wander_angle;
+            if desired_vx.abs() > 1.0 {
+                entity.flip_x = desired_vx < 0.0;
             }
         }
 

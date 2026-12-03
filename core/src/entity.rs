@@ -4,14 +4,14 @@ use crate::combat::{attack_anim_for, combo_spec, start_attack};
 use crate::config::GameConfig;
 
 pub const RENDER_RECORD_STRIDE: usize = 10;
-pub const HUD_BUFFER_LEN: usize = 14;
+pub const HUD_BUFFER_LEN: usize = 15;
 
 pub const SPRITE_HERO: u32 = 0;
 pub const SPRITE_MONSTER: u32 = 1;
 pub const SPRITE_MID_BOSS: u32 = 2;
 pub const SPRITE_ALLY: u32 = 3;
 
-pub const MONSTER_COUNT: usize = 6;
+pub const MONSTER_COUNT: usize = 13;
 pub const MID_BOSS_COUNT: usize = 1;
 pub const MONSTER_BASE_HP: f32 = 100.0;
 pub const MID_BOSS_HP: f32 = MONSTER_BASE_HP * 10.0;
@@ -22,6 +22,7 @@ pub const FLAG_FLASHLIGHT_ON: u32 = 4;
 pub const FLAG_FROZEN_BY_LIGHT: u32 = 8;
 pub const FLAG_CARRYING_LOOT: u32 = 16;
 pub const FLAG_PING_ACTIVE: u32 = 32;
+pub const FLAG_STUNNED: u32 = 64;
 
 // Hero / Ally animation rows
 pub const ANIM_IDLE: u32 = 0;
@@ -113,6 +114,10 @@ pub struct Entity {
     pub investigate_timer: f32,
     pub melee_cooldown: f32,
     pub step_noise_timer: f32,
+    pub stun_timer: f32,
+    pub home_room_id: i32,
+    pub wander_angle: f32,
+    pub wander_timer: f32,
 }
 
 impl Entity {
@@ -158,6 +163,10 @@ impl Entity {
             investigate_timer: 0.0,
             melee_cooldown: 0.0,
             step_noise_timer: 0.0,
+            stun_timer: 0.0,
+            home_room_id: -1,
+            wander_angle: 0.0,
+            wander_timer: 0.0,
         }
     }
 
@@ -288,7 +297,11 @@ pub fn update_monster_anim(entity: &mut Entity, dt: f32) {
         }
         return;
     }
-    if entity.hurt_timer > 0.0 {
+    if entity.stun_timer > 0.0 {
+        entity.hurt_timer = (entity.hurt_timer - dt).max(0.0);
+        entity.set_anim(ANIM_HURT);
+        advance_loop_anim(entity, dt, 4, 0.14);
+    } else if entity.hurt_timer > 0.0 {
         entity.hurt_timer = (entity.hurt_timer - dt).max(0.0);
         entity.set_anim(ANIM_HURT);
         advance_loop_anim(entity, dt, 4, 0.08);

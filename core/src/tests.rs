@@ -252,3 +252,138 @@ fn wasm_ffi_exposes_all_zero_copy_buffers_and_hot_reload() {
     // Suppress unused import warnings on flag constants
     let _ = (FLAG_DOWNED, FLAG_FROZEN_BY_LIGHT, PlayerInput::default());
 }
+
+#[test]
+fn rock_pickup_throw_stuns_monster_for_2s_without_dealing_damage() {
+    let mut cfg = GameConfig::default();
+    cfg.ally_bot_count = 0;
+    cfg.monster_count = 0;
+    cfg.include_mid_boss = false;
+    cfg.freeze_on_light = false;
+    let mut state = GameState::new(cfg);
+
+    // Place hero & monster in open corridor
+    state.entities[0].x = 300.0;
+    state.entities[0].y = 360.0;
+    state.entities[0].flashlight_on = false;
+    state.entities.push(Entity::new_monster(2, 330.0, 360.0));
+
+    // Pressing attack without rock deals NO melee damage
+    state.apply_input(1, PlayerInput { move_x: 0.0, move_y: 0.0, attack: true });
+    for _ in 0..10 {
+        state.tick(0.05);
+    }
+    assert_eq!(state.entities[1].hp, state.entities[1].max_hp, "hero must not deal melee damage");
+
+    // Spawn a rock next to hero, pick it up, aim at monster, and throw it
+    state.rocks.rocks.clear();
+    state.rocks.spawn_at(306.0, 360.0);
+    state.entities[1].x = 390.0;
+    state.entities[1].y = 360.0;
+    assert!(state.player_interact(), "hero should pick up nearby rock");
+    assert_eq!(state.rocks.carried_count(1), 1);
+
+    state.set_player_aim(0.0);
+    assert!(state.player_throw_rock(), "hero should throw carried rock");
+    assert_eq!(state.rocks.carried_count(1), 0);
+
+    // Tick until rock impacts monster
+    let mut hit_stun = false;
+    for _ in 0..20 {
+        state.tick(0.02);
+        if state.entities[1].stun_timer > 1.8 {
+            hit_stun = true;
+            break;
+        }
+    }
+    assert!(hit_stun, "thrown rock should stun monster for ~2 seconds");
+    assert_eq!(state.entities[1].hp, state.entities[1].max_hp, "rock should stun, not deal HP damage");
+
+    // While stunned, monster velocity is 0
+    state.tick(0.05);
+    assert_eq!(state.entities[1].vx, 0.0);
+    assert_eq!(state.entities[1].vy, 0.0);
+
+    // After 2.1s total, stun wears off
+    for _ in 0..42 {
+        state.tick(0.05);
+    }
+    assert_eq!(state.entities[1].stun_timer, 0.0, "stun should expire after 2 seconds");
+}
+
+#[test]
+fn map_is_4x_larger_with_rooms_spawning_monsters_by_room_size() {
+    let cfg = GameConfig::default();
+    assert_eq!(cfg.world_width, 1280.0);
+    assert_eq!(cfg.world_height, 720.0);
+    assert_eq!(cfg.world_width * cfg.world_height, 640.0 * 360.0 * 4.0);
+
+    let state = GameState::new(cfg);
+    let monster_rooms: Vec<_> = state.map.monster_rooms().collect();
+    assert!(monster_rooms.len() >= 4, "map should have multiple monster rooms");
+
+    // Count normal monsters spawned per room
+    let mut counts: Vec<(f32, usize)> = monster_rooms
+        .iter()
+        .map(|&(idx, room)| {
+            let cnt = state
+                .entities
+                .iter()
+                .filter(|e| e.kind == EntityKind::Monster && !e.is_mid_boss() && e.home_room_id == idx as i32)
+                .count();
+            assert_eq!(cnt, room.monster_quota);
+            (room.area(), cnt)
+        })
+        .collect();
+    counts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+
+    let smallest = counts.first().unwrap();
+    let largest = counts.last().unwrap();
+    assert!(
+        largest.1 > smallest.1,
+        "larger rooms ({}) must spawn more monsters than smaller rooms ({})",
+        largest.1,
+        smallest.1
+    );
+}
+
+#[test]
+fn monsters_wander_randomly_inside_their_rooms() {
+    let mut cfg = GameConfig::default();
+    cfg.ally_bot_count = 0;
+    cfg.include_mid_boss = false;
+    cfg.freeze_on_light = false;
+    let mut state = GameState::new(cfg);
+    state.entities[0].flashlight_on = false;
+
+    let initial_positions: Vec<(u32, f32, f32, i32)> = state
+        .entities
+        .iter()
+        .filter(|e| e.kind == EntityKind::Monster)
+        .map(|e| (e.id, e.x, e.y, e.home_room_id))
+        .collect();
+    assert!(!initial_positions.is_empty());
+
+    for _ in 0..30 {
+        state.tick(0.05);
+    }
+
+    let mut moved_count = 0usize;
+    for (id, x0, y0, room_id) in initial_positions {
+        let m = state.entities.iter().find(|e| e.id == id).unwrap();
+        let moved = (m.x - x0).hypot(m.y - y0);
+        if moved > 5.0 {
+            moved_count += 1;
+        }
+        let room = &state.map.rooms[room_id as usize];
+        assert!(
+            m.x >= room.x && m.x <= room.x + room.w && m.y >= room.y && m.y <= room.y + room.h,
+            "wandering monster should stay inside its room"
+        );
+    }
+    assert!(
+        moved_count >= 6,
+        "idle monsters should wander around their rooms instead of standing still"
+    );
+}
+

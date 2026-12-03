@@ -269,6 +269,7 @@
       </div>
       <div class="hud-group">
         <span class="pill carried" id="hud-carried">BAG 0/3 ($0)</span>
+        <span class="pill" id="hud-rocks">ROCK 0/3</span>
         <span class="pill allies" id="hud-allies">ALLY 2/2</span>
         <span class="pill danger" id="hud-danger">SAFE</span>
         <button class="icon-btn" id="btn-mute" type="button" title="Toggle audio (M)">SFX ON</button>
@@ -285,7 +286,7 @@
     </div>
 
     <div id="hud">
-      WASD: 이동 · Shift: 달리기 · Mouse: 조준 · F: 손전등 · E: 줍기/납품/소생 · Q: 던지기 · Space/Click: 공격 · 1/2/3: 핑 · M: 음소거
+      WASD: 이동 · Shift: 달리기 · Mouse: 조준 · F: 손전등 · E: 줍기(짱돌/보물)/납품/소생 · Space/Click: 짱돌 던지기(2초 스턴) · Q: 보물/돌 던지기 · 1/2/3: 핑 · M: 음소거
     </div>
 
     <div id="touch-controls" aria-label="Mobile touch controls">
@@ -302,12 +303,12 @@
       <div class="action-cluster">
         <button class="ctrl-btn" data-action="interact" type="button">USE</button>
         <button class="ctrl-btn" data-action="throw" type="button">THROW</button>
-        <button class="ctrl-btn attack-btn" data-action="attack" type="button">ATK</button>
+        <button class="ctrl-btn attack-btn" data-action="attack" type="button">ROCK</button>
         <button class="ctrl-btn on" data-action="flashlight" type="button">LIGHT</button>
         <button class="ctrl-btn" data-action="sprint" type="button">RUN</button>
       </div>
     </div>
 
-    <script type="module" src="./main.js?v=4"></script>
+    <script type="module" src="./main.js?v=5"></script>
   </body>
 </html>

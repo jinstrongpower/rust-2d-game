@@ -73,6 +73,7 @@ const FLAG_FLASHLIGHT_ON = 4;
 const FLAG_FROZEN_BY_LIGHT = 8;
 const FLAG_CARRYING_LOOT = 16;
 const FLAG_PING_ACTIVE = 32;
+const FLAG_STUNNED = 64;
 
 export class CanvasRenderer {
   constructor(canvas, worldWidth, worldHeight, lightingLayer = null) {
@@ -80,6 +81,10 @@ export class CanvasRenderer {
     this.ctx = canvas.getContext("2d", { alpha: false });
     this.worldWidth = worldWidth;
     this.worldHeight = worldHeight;
+    this.viewWidth = Math.min(640, worldWidth);
+    this.viewHeight = Math.min(360, worldHeight);
+    this.camX = 0;
+    this.camY = 0;
     this.sheets = new Map();
     this.lightingLayer = lightingLayer;
 
@@ -126,6 +131,157 @@ export class CanvasRenderer {
       ctx.lineTo(this.worldWidth, gy);
       ctx.stroke();
     }
+  }
+
+  _drawRooms(ctx, rooms, roomStride) {
+    if (!rooms || roomStride < 6) return;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.font = "700 9px system-ui, sans-serif";
+    for (let i = 0; i + roomStride <= rooms.length; i += roomStride) {
+      const id = rooms[i] | 0;
+      const rx = rooms[i + 1];
+      const ry = rooms[i + 2];
+      const rw = rooms[i + 3];
+      const rh = rooms[i + 4];
+      const quota = Math.round(rooms[i + 5]);
+      const isSafe = quota === 0;
+
+      ctx.fillStyle = isSafe ? "rgba(22, 101, 52, 0.16)" : "rgba(30, 41, 59, 0.42)";
+      ctx.fillRect(rx, ry, rw, rh);
+
+      ctx.fillStyle = isSafe ? "rgba(134, 239, 172, 0.35)" : "rgba(148, 163, 184, 0.28)";
+      const label = isSafe ? "SAFE ROOM" : `ROOM ${id} (${quota})`;
+      ctx.fillText(label, rx + rw * 0.5, ry + 22);
+    }
+    ctx.restore();
+  }
+
+  _drawWalls(ctx, walls, wallStride) {
+    if (!walls || wallStride < 4) return;
+    ctx.save();
+    for (let i = 0; i + wallStride <= walls.length; i += wallStride) {
+      const wx = walls[i];
+      const wy = walls[i + 1];
+      const ww = walls[i + 2];
+      const wh = walls[i + 3];
+
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(wx, wy, ww, wh);
+      ctx.fillStyle = "rgba(203, 213, 225, 0.18)";
+      ctx.fillRect(wx, wy, ww, Math.min(3, wh));
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(wx + 0.5, wy + 0.5, ww - 1, wh - 1);
+    }
+    ctx.restore();
+  }
+
+  _drawRocks(ctx, rocks, rockStride, timeSec) {
+    if (!rocks || rockStride < 4) return;
+    ctx.save();
+    ctx.textAlign = "center";
+    for (let i = 0; i + rockStride <= rocks.length; i += rockStride) {
+      const id = rocks[i];
+      const x = rocks[i + 1];
+      const y = rocks[i + 2];
+      const state = rocks[i + 3] | 0;
+      if (state !== 0 && state !== 2) continue; // 0=ground, 2=thrown
+
+      const isThrown = state === 2;
+      const rx = Math.round(x);
+      const ry = Math.round(y + (isThrown ? -4 : Math.sin(timeSec * 3 + id) * 0.8));
+
+      if (isThrown) {
+        ctx.fillStyle = "rgba(250, 204, 21, 0.32)";
+        ctx.beginPath();
+        ctx.arc(rx, ry, 9, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = "rgba(148, 163, 184, 0.20)";
+        ctx.beginPath();
+        ctx.arc(rx, ry, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Jagged rock polygon
+      ctx.fillStyle = isThrown ? "#e2e8f0" : "#94a3b8";
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(rx - 5, ry + 1);
+      ctx.lineTo(rx - 3, ry - 4);
+      ctx.lineTo(rx + 2, ry - 5);
+      ctx.lineTo(rx + 5, ry - 1);
+      ctx.lineTo(rx + 3, ry + 4);
+      ctx.lineTo(rx - 3, ry + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (!isThrown) {
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "700 7px system-ui, sans-serif";
+        ctx.fillText("돌", rx, ry - 7);
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawMinimap(ctx, rooms, roomStride, renderBuffer, stride, hud) {
+    if (!rooms || roomStride < 6) return;
+    const mapW = 120;
+    const mapH = Math.round(mapW * (this.worldHeight / this.worldWidth));
+    const pad = 8;
+    const ox = this.viewWidth - mapW - pad;
+    const oy = pad;
+    const sx = mapW / this.worldWidth;
+    const sy = mapH / this.worldHeight;
+
+    ctx.save();
+    ctx.fillStyle = "rgba(2, 6, 23, 0.72)";
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.4)";
+    ctx.lineWidth = 1;
+    ctx.fillRect(ox, oy, mapW, mapH);
+    ctx.strokeRect(ox, oy, mapW, mapH);
+
+    // Rooms
+    for (let i = 0; i + roomStride <= rooms.length; i += roomStride) {
+      const rx = ox + rooms[i + 1] * sx;
+      const ry = oy + rooms[i + 2] * sy;
+      const rw = rooms[i + 3] * sx;
+      const rh = rooms[i + 4] * sy;
+      const isSafe = Math.round(rooms[i + 5]) === 0;
+      ctx.fillStyle = isSafe ? "rgba(34, 197, 94, 0.25)" : "rgba(100, 116, 139, 0.28)";
+      ctx.strokeStyle = isSafe ? "rgba(74, 222, 128, 0.55)" : "rgba(148, 163, 184, 0.45)";
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+    }
+
+    // Extraction zone dot
+    if (hud && hud.length >= 9 && hud[8] > 0) {
+      ctx.fillStyle = "#facc15";
+      ctx.beginPath();
+      ctx.arc(ox + hud[6] * sx, oy + hud[7] * sy, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Hero & Allies
+    if (renderBuffer && stride >= 10) {
+      for (let i = 0; i + stride <= renderBuffer.length; i += stride) {
+        const spriteId = renderBuffer[i] | 0;
+        if (spriteId !== 0 && spriteId !== 3) continue;
+        ctx.fillStyle = spriteId === 0 ? "#38bdf8" : "#22d3ee";
+        ctx.beginPath();
+        ctx.arc(ox + renderBuffer[i + 3] * sx, oy + renderBuffer[i + 4] * sy, spriteId === 0 ? 2.5 : 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Camera viewport box
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+    ctx.strokeRect(ox + this.camX * sx, oy + this.camY * sy, this.viewWidth * sx, this.viewHeight * sy);
+    ctx.restore();
   }
 
   _drawExtractionZone(ctx, hud, timeSec) {
@@ -304,14 +460,32 @@ export class CanvasRenderer {
 
   render(renderBuffer, stride, cameraShake = 0, fx = null, combo = null, extras = null) {
     const ctx = this.ctx;
-    const scaleX = this.canvas.width / this.worldWidth;
-    const scaleY = this.canvas.height / this.worldHeight;
+    const scaleX = this.canvas.width / this.viewWidth;
+    const scaleY = this.canvas.height / this.viewHeight;
     const timeSec = extras && Number.isFinite(extras.timeSec) ? extras.timeSec : performance.now() * 0.001;
     const hud = extras ? extras.hud : null;
+
+    // Center 640x360 camera viewport on hero and clamp to world bounds
+    let focusX = this.worldWidth * 0.5;
+    let focusY = this.worldHeight * 0.5;
+    for (let i = 0; i + stride <= renderBuffer.length; i += stride) {
+      if ((renderBuffer[i] | 0) === 0) {
+        focusX = renderBuffer[i + 3];
+        focusY = renderBuffer[i + 4];
+        break;
+      }
+    }
+    const maxCamX = Math.max(0, this.worldWidth - this.viewWidth);
+    const maxCamY = Math.max(0, this.worldHeight - this.viewHeight);
+    this.camX = Math.max(0, Math.min(maxCamX, focusX - this.viewWidth * 0.5));
+    this.camY = Math.max(0, Math.min(maxCamY, focusY - this.viewHeight * 0.5));
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     ctx.scale(scaleX, scaleY);
+
+    ctx.save();
+    ctx.translate(-this.camX, -this.camY);
 
     if (cameraShake > 0.01) {
       const ox = (Math.random() - 0.5) * 2 * cameraShake;
@@ -320,10 +494,15 @@ export class CanvasRenderer {
     }
 
     this._drawFloor(ctx);
+    if (extras) {
+      this._drawRooms(ctx, extras.rooms, extras.roomStride || 6);
+    }
     this._drawExtractionZone(ctx, hud, timeSec);
     if (extras) {
       this._drawNoiseWaves(ctx, extras.noise, extras.noiseStride || 4);
       this._drawLoot(ctx, extras.loot, extras.lootStride || 5, timeSec);
+      this._drawRocks(ctx, extras.rocks, extras.rockStride || 4, timeSec);
+      this._drawWalls(ctx, extras.walls, extras.wallStride || 4);
     }
 
     // Zero-copy entity rendering loop (Y-sorted by record offset)
@@ -353,6 +532,7 @@ export class CanvasRenderer {
       const frozenByLight = (flags & FLAG_FROZEN_BY_LIGHT) !== 0;
       const carryingLoot = (flags & FLAG_CARRYING_LOOT) !== 0;
       const pingActive = (flags & FLAG_PING_ACTIVE) !== 0;
+      const isStunned = (flags & FLAG_STUNNED) !== 0;
 
       const sheet = this.sheets.get(spriteId) || (isAlly ? this.sheets.get(0) : null);
       if (!sheet) continue;
@@ -410,11 +590,32 @@ export class CanvasRenderer {
       if (isBoss) filters.push("hue-rotate(-35deg) saturate(1.45)");
       if (isAlly) filters.push("hue-rotate(155deg) saturate(1.35)");
       if (frozenByLight) filters.push("hue-rotate(180deg) brightness(1.35)");
+      if (isStunned) filters.push("sepia(0.85) saturate(2.2) brightness(1.2)");
       if (hitFlash > 0.05) filters.push(`brightness(${1 + hitFlash * 3.5})`);
       if (filters.length > 0) ctx.filter = filters.join(" ");
 
       ctx.drawImage(sheet.bitmap, sx, sy, sheet.cellWidth, sheet.cellHeight, -dw * 0.5, -dh * 0.5, dw, dh);
       ctx.restore();
+
+      // Orbiting stun stars & STUN badge on stunned monsters
+      if (isStunned && (spriteId === 1 || isBoss)) {
+        ctx.save();
+        const headY = y - dh * 0.5 - 6;
+        for (let s = 0; s < 3; s++) {
+          const a = timeSec * 7 + (s * Math.PI * 2) / 3;
+          const sxp = x + Math.cos(a) * 12;
+          const syp = headY + Math.sin(a) * 4;
+          ctx.fillStyle = "#facc15";
+          ctx.beginPath();
+          ctx.arc(sxp, syp, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = "#fef08a";
+        ctx.font = "900 8px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("STUNNED", Math.round(x), Math.round(headY - 8));
+        ctx.restore();
+      }
 
       // Flashlight emitter dot
       if (lightOn && !isDowned && (spriteId === 0 || isAlly)) {
@@ -457,9 +658,9 @@ export class CanvasRenderer {
           ctx.strokeStyle = "#f59e0b";
           ctx.lineWidth = 1;
           ctx.strokeRect(bx - 1.5, by - 1.5, barW + 3, barH + 3);
-          ctx.fillStyle = hpRatio > 0.35 ? "#a855f7" : "#ef4444";
+          ctx.fillStyle = isStunned ? "#facc15" : hpRatio > 0.35 ? "#a855f7" : "#ef4444";
         } else {
-          ctx.fillStyle = hpRatio > 0.35 ? "#22c55e" : "#ef4444";
+          ctx.fillStyle = isStunned ? "#facc15" : hpRatio > 0.35 ? "#22c55e" : "#ef4444";
         }
         ctx.fillRect(bx, by, Math.round(barW * hpRatio), barH);
 
@@ -472,23 +673,32 @@ export class CanvasRenderer {
       }
     }
 
-    // Dynamic darkness & flashlight pass over world
+    // Dynamic darkness & flashlight pass over camera viewport
     if (this.lightingLayer) {
       this.lightingLayer.render(
         ctx,
-        this.worldWidth,
-        this.worldHeight,
+        this.viewWidth,
+        this.viewHeight,
         renderBuffer,
         stride,
         hud,
-        timeSec
+        timeSec,
+        this.camX,
+        this.camY
       );
     }
 
-    // Crisp post-darkness overlays (SOS, beacons, pings, combat FX & combo)
+    // Crisp post-darkness overlays in world space (SOS, beacons, pings, hit FX)
     this._drawPostLightOverlays(ctx, renderBuffer, stride, hud, extras ? extras.pings : null, timeSec);
     if (fx) {
       fx.render(ctx, this.worldWidth, combo);
+    }
+
+    ctx.restore();
+
+    // Viewport-space minimap in top-right corner
+    if (extras && extras.rooms) {
+      this._drawMinimap(ctx, extras.rooms, extras.roomStride || 6, renderBuffer, stride, hud);
     }
 
     ctx.restore();

@@ -58,19 +58,25 @@ export class HitFxManager {
       color: isFinisher ? "#facc15" : "#ffffff",
     });
 
+    const isStun = damage <= 0.01;
     this.popups.push({
       x: x + (Math.random() - 0.5) * 14,
       y: y - 16,
-      vy: isFinisher ? -65 : -48,
-      text: isFinisher ? `${Math.round(damage)}!` : `${Math.round(damage)}`,
-      color: isFinisher ? "#facc15" : "#f8fafc",
-      scale: isFinisher ? 1.45 : 1.0,
-      life: 0.65,
-      maxLife: 0.65,
+      vy: isFinisher || isStun ? -62 : -48,
+      text: isStun ? "STUN 2s!" : isFinisher ? `${Math.round(damage)}!` : `${Math.round(damage)}`,
+      color: isStun || isFinisher ? "#facc15" : "#f8fafc",
+      scale: isStun ? 1.25 : isFinisher ? 1.45 : 1.0,
+      life: 0.75,
+      maxLife: 0.75,
     });
 
-    this.comboText =
-      comboStep === 1 ? "1ST SLASH" : comboStep === 2 ? "2ND UPPER!" : "3RD FINISHER!!";
+    this.comboText = isStun
+      ? "ROCK STUN!"
+      : comboStep === 1
+      ? "1ST SLASH"
+      : comboStep === 2
+      ? "2ND UPPER!"
+      : "3RD FINISHER!!";
     this.comboTimer = 0.7;
     this.comboPop = 1.0;
 
