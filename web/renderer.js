@@ -74,6 +74,7 @@ const FLAG_FROZEN_BY_LIGHT = 8;
 const FLAG_CARRYING_LOOT = 16;
 const FLAG_PING_ACTIVE = 32;
 const FLAG_STUNNED = 64;
+const FLAG_HAS_SHIELD = 128;
 
 export class CanvasRenderer {
   constructor(canvas, worldWidth, worldHeight, lightingLayer = null) {
@@ -535,6 +536,7 @@ export class CanvasRenderer {
       const carryingLoot = (flags & FLAG_CARRYING_LOOT) !== 0;
       const pingActive = (flags & FLAG_PING_ACTIVE) !== 0;
       const isStunned = (flags & FLAG_STUNNED) !== 0;
+      const hasShield = (flags & FLAG_HAS_SHIELD) !== 0;
 
       const sheet = this.sheets.get(spriteId) || (isAlly ? this.sheets.get(0) : null);
       if (!sheet) continue;
@@ -557,6 +559,20 @@ export class CanvasRenderer {
       const sy = row * sheet.cellHeight;
       const dw = sheet.drawWidth * scale;
       const dh = sheet.drawHeight * scale;
+
+      if (hasShield && !isDowned) {
+        ctx.save();
+        const pulse = 0.75 + 0.25 * Math.sin(timeSec * 5.0);
+        const radius = Math.max(dw, dh) * 0.44;
+        ctx.fillStyle = `rgba(56, 189, 248, ${(0.12 * pulse).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(125, 211, 252, ${(0.75 * pulse).toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(Math.round(x), Math.round(y), radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
 
       if (isBoss) {
         ctx.save();

@@ -4,7 +4,7 @@ use crate::combat::{attack_anim_for, combo_spec, start_attack};
 use crate::config::GameConfig;
 
 pub const RENDER_RECORD_STRIDE: usize = 10;
-pub const HUD_BUFFER_LEN: usize = 15;
+pub const HUD_BUFFER_LEN: usize = 19;
 
 pub const SPRITE_HERO: u32 = 0;
 pub const SPRITE_MONSTER: u32 = 1;
@@ -23,6 +23,7 @@ pub const FLAG_FROZEN_BY_LIGHT: u32 = 8;
 pub const FLAG_CARRYING_LOOT: u32 = 16;
 pub const FLAG_PING_ACTIVE: u32 = 32;
 pub const FLAG_STUNNED: u32 = 64;
+pub const FLAG_HAS_SHIELD: u32 = 128;
 
 // Hero / Ally animation rows
 pub const ANIM_IDLE: u32 = 0;
@@ -92,6 +93,8 @@ pub struct Entity {
     pub facing: Facing,
     pub hp: f32,
     pub max_hp: f32,
+    pub shield: f32,
+    pub max_shield: f32,
     pub attack_timer: f32,
     pub attack_elapsed: f32,
     pub attack_has_hit: bool,
@@ -141,6 +144,8 @@ impl Entity {
             facing: Facing::Side,
             hp,
             max_hp: hp,
+            shield: 0.0,
+            max_shield: 0.0,
             attack_timer: 0.0,
             attack_elapsed: 0.0,
             attack_has_hit: false,
@@ -167,6 +172,22 @@ impl Entity {
             home_room_id: -1,
             wander_angle: 0.0,
             wander_timer: 0.0,
+        }
+    }
+
+    /// Absorbs incoming damage with shield first, then subtracts any remainder from HP.
+    pub fn apply_damage(&mut self, dmg: f32) {
+        if dmg <= 0.0 {
+            return;
+        }
+        let mut remaining = dmg;
+        if self.shield > 0.0 {
+            let absorbed = self.shield.min(remaining);
+            self.shield = (self.shield - absorbed).max(0.0);
+            remaining -= absorbed;
+        }
+        if remaining > 0.0 {
+            self.hp = (self.hp - remaining).max(0.0);
         }
     }
 

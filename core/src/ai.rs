@@ -317,7 +317,7 @@ pub fn update_monster_ai(
             if target.downed {
                 continue;
             }
-            target.hp = (target.hp - dmg).max(0.0);
+            target.apply_damage(dmg);
             target.hit_flash_timer = 0.16;
             if target.hp <= 0.0 {
                 target.downed = true;

@@ -387,3 +387,46 @@ fn monsters_wander_randomly_inside_their_rooms() {
     );
 }
 
+#[test]
+fn shield_defaults_to_zero_and_absorbs_damage_before_hp() {
+    let mut state = GameState::new(GameConfig::default());
+    let mut hud = [0.0f32; HUD_BUFFER_LEN];
+    state.write_hud_buffer(&mut hud);
+    assert_eq!(hud[15], 100.0, "default hero HP should be 100");
+    assert_eq!(hud[16], 100.0, "default hero max HP should be 100");
+    assert_eq!(hud[17], 0.0, "default hero shield should be 0");
+    assert_eq!(hud[18], 0.0, "default hero max shield should be 0");
+
+    let mut render = Vec::new();
+    state.write_render_buffer(&mut render);
+    let hero_flags_no_shield = render[9] as u32;
+    assert_eq!(
+        hero_flags_no_shield & crate::game::FLAG_HAS_SHIELD,
+        0,
+        "FLAG_HAS_SHIELD must be unset when shield is 0"
+    );
+
+    // Enabling maxShield via config JSON grants shield & sets FLAG_HAS_SHIELD
+    assert!(state.update_config_json(r#"{"player":{"maxShield":50}}"#));
+    state.write_hud_buffer(&mut hud);
+    assert_eq!(hud[17], 50.0);
+    assert_eq!(hud[18], 50.0);
+    state.write_render_buffer(&mut render);
+    let hero_flags_shielded = render[9] as u32;
+    assert_ne!(
+        hero_flags_shielded & crate::game::FLAG_HAS_SHIELD,
+        0,
+        "FLAG_HAS_SHIELD must be set when shield > 0"
+    );
+
+    // Shield absorbs partial damage, then overflow reduces HP
+    state.entities[0].apply_damage(30.0);
+    assert_eq!(state.entities[0].shield, 20.0);
+    assert_eq!(state.entities[0].hp, 100.0);
+
+    state.entities[0].apply_damage(35.0);
+    assert_eq!(state.entities[0].shield, 0.0);
+    assert_eq!(state.entities[0].hp, 85.0);
+}
+
+

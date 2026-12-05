@@ -9,7 +9,8 @@
     "carrySlowPerItem": 0.12,
     "maxCarry": 3,
     "reviveSec": 3.0,
-    "godMode": false
+    "godMode": false,
+    "maxShield": 0
   },
   "lighting": {
     "darknessAlpha": 0.92,

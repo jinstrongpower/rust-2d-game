@@ -76,7 +76,10 @@ impl GameState {
 
         let hx = self.config.zone_x.clamp(28.0, self.config.world_width - 28.0);
         let hy = self.config.zone_y.clamp(28.0, self.config.world_height - 28.0);
-        self.entities.push(Entity::new_hero(1, hx, hy));
+        let mut hero = Entity::new_hero(1, hx, hy);
+        hero.max_shield = self.config.max_shield.max(0.0);
+        hero.shield = hero.max_shield;
+        self.entities.push(hero);
         self.next_entity_id = 2;
 
         for i in 0..self.config.ally_bot_count {
@@ -199,13 +202,21 @@ impl GameState {
         if self.extraction.time_left > self.config.round_duration_sec {
             self.extraction.time_left = self.config.round_duration_sec;
         }
-        if self.config.god_mode {
-            if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
-                if hero.downed {
-                    hero.downed = false;
-                    hero.hp = hero.max_hp;
-                    hero.revive_progress = 0.0;
-                }
+        if let Some(hero) = self.entities.iter_mut().find(|e| e.kind == EntityKind::Hero) {
+            let new_max = self.config.max_shield.max(0.0);
+            if (hero.max_shield - new_max).abs() > f32::EPSILON {
+                let was_empty = hero.max_shield <= 0.0;
+                hero.max_shield = new_max;
+                hero.shield = if was_empty {
+                    new_max
+                } else {
+                    hero.shield.min(new_max)
+                };
+            }
+            if self.config.god_mode && hero.downed {
+                hero.downed = false;
+                hero.hp = hero.max_hp;
+                hero.revive_progress = 0.0;
             }
         }
         self.sync_live_entity_counts();
@@ -649,6 +660,7 @@ impl GameState {
             if self.extraction.carried_by(entity.id).0 > 0 { flags |= FLAG_CARRYING_LOOT; }
             if entity.ping_timer > 0.0 { flags |= FLAG_PING_ACTIVE; }
             if entity.stun_timer > 0.0 { flags |= FLAG_STUNNED; }
+            if entity.shield > 0.0 { flags |= FLAG_HAS_SHIELD; }
 
             out.push(entity.sprite_id as f32);
             out.push(entity.anim_id as f32);
@@ -663,7 +675,9 @@ impl GameState {
         }
     }
 
-    /// Writes fixed 15-float HUD buffer (indices 0..13 + 14 = hero carried rocks).
+    /// Writes fixed 19-float HUD buffer:
+    /// indices 0..14 (round/quota/zone/danger/allies/rocks) +
+    /// 15: hero_hp, 16: hero_max_hp, 17: hero_shield, 18: hero_max_shield.
     pub fn write_hud_buffer(&self, out: &mut [f32; HUD_BUFFER_LEN]) {
         let hero = self.entities.iter().find(|e| e.kind == EntityKind::Hero);
         let (hx, hy) = hero.map(|h| (h.x, h.y)).unwrap_or((0.0, 0.0));
@@ -708,5 +722,9 @@ impl GameState {
         out[12] = ally_alive as f32;
         out[13] = ally_total as f32;
         out[14] = self.rocks.carried_count(1) as f32;
+        out[15] = hero.map_or(0.0, |h| h.hp);
+        out[16] = hero.map_or(100.0, |h| h.max_hp);
+        out[17] = hero.map_or(0.0, |h| h.shield);
+        out[18] = hero.map_or(0.0, |h| h.max_shield);
     }
 }

@@ -377,6 +377,12 @@ async function bootstrap() {
     const elTimer = document.getElementById("hud-timer");
     const elQuota = document.getElementById("hud-quota");
     const elQuotaFill = document.getElementById("hud-quota-fill");
+    const elHpPill = document.getElementById("hud-hp-pill");
+    const elHp = document.getElementById("hud-hp");
+    const elHpFill = document.getElementById("hud-hp-fill");
+    const elShieldPill = document.getElementById("hud-shield-pill");
+    const elShield = document.getElementById("hud-shield");
+    const elShieldFill = document.getElementById("hud-shield-fill");
     const elCarried = document.getElementById("hud-carried");
     const elRocks = document.getElementById("hud-rocks");
     const elAllies = document.getElementById("hud-allies");
@@ -496,6 +502,10 @@ async function bootstrap() {
       const allyAlive = Math.round(hud[12]);
       const allyTotal = Math.round(hud[13]);
       const rocksCarried = hud.length >= 15 ? Math.round(hud[14]) : 0;
+      const heroHp = hud.length >= 16 ? Math.max(0, Math.round(hud[15])) : 100;
+      const heroMaxHp = hud.length >= 17 ? Math.max(1, Math.round(hud[16])) : 100;
+      const heroShield = hud.length >= 18 ? Math.max(0, Math.round(hud[17])) : 0;
+      const heroMaxShield = hud.length >= 19 ? Math.max(0, Math.round(hud[18])) : 0;
       const maxCarry = runtimeConfig.player ? runtimeConfig.player.maxCarry : 3;
       const hbDist = runtimeConfig.lighting ? runtimeConfig.lighting.heartbeatDistance : 150;
 
@@ -509,6 +519,32 @@ async function bootstrap() {
         elQuotaFill.style.width = `${Math.min(100, (banked / quota) * 100).toFixed(1)}%`;
         elQuotaFill.classList.toggle("met", banked >= quota);
       }
+      const hpPct = Math.min(100, Math.max(0, (heroHp / heroMaxHp) * 100));
+      const hpLow = hpPct <= 35;
+      if (elHp) elHp.textContent = `HP ${heroHp}/${heroMaxHp}`;
+      if (elHpFill) {
+        elHpFill.style.width = `${hpPct.toFixed(1)}%`;
+        elHpFill.classList.toggle("low", hpLow);
+      }
+      if (elHpPill) elHpPill.classList.toggle("low", hpLow);
+
+      const hasShield = heroShield > 0;
+      const shieldPct =
+        heroMaxShield > 0
+          ? Math.min(100, Math.max(0, (heroShield / heroMaxShield) * 100))
+          : 0;
+      if (elShield) {
+        if (hasShield) {
+          elShield.textContent = `SHD ${heroShield}/${Math.max(heroMaxShield, heroShield)}`;
+        } else if (heroMaxShield > 0) {
+          elShield.textContent = `SHD 0/${heroMaxShield} (없음)`;
+        } else {
+          elShield.textContent = `SHD 없음 (0/0)`;
+        }
+      }
+      if (elShieldFill) elShieldFill.style.width = `${shieldPct.toFixed(1)}%`;
+      if (elShieldPill) elShieldPill.classList.toggle("none", !hasShield);
+
       if (elCarried) elCarried.textContent = `BAG ${carriedCount}/${maxCarry} ($${carriedVal})`;
       if (elRocks) elRocks.textContent = `ROCK ${rocksCarried}/3`;
       if (elAllies) elAllies.textContent = `ALLY ${allyAlive}/${allyTotal}`;

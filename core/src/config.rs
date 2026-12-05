@@ -15,6 +15,7 @@ pub struct GameConfig {
     pub max_carry: usize,
     pub revive_sec: f32,
     pub god_mode: bool,
+    pub max_shield: f32,
     // lighting
     pub darkness_alpha: f32,
     pub flashlight_radius: f32,
@@ -66,6 +67,7 @@ impl Default for GameConfig {
             max_carry: 3,
             revive_sec: 3.0,
             god_mode: false,
+            max_shield: 0.0,
             darkness_alpha: 0.92,
             flashlight_radius: 175.0,
             flashlight_angle_deg: 52.0,
@@ -155,6 +157,7 @@ impl GameConfig {
                 "maxCarry" => if let Some(n) = v.as_usize() { self.max_carry = n.clamp(1, 20); },
                 "reviveSec" => if let Some(n) = v.as_f32() { self.revive_sec = n.clamp(0.1, 15.0); },
                 "godMode" => if let Some(b) = v.as_bool() { self.god_mode = b; },
+                "maxShield" => if let Some(n) = v.as_f32() { self.max_shield = n.clamp(0.0, 500.0); },
                 _ => {}
             }
         }

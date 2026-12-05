@@ -76,6 +76,34 @@
         transition: width 0.15s ease;
       }
       #hud-quota-fill.met { background: #22c55e; }
+      .pill.hp,
+      .pill.shield {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-variant-numeric: tabular-nums;
+      }
+      .pill.hp { color: #86efac; border-color: #166534; }
+      .pill.hp.low { color: #fca5a5; border-color: #ef4444; }
+      .pill.shield { color: #7dd3fc; border-color: #0284c7; }
+      .pill.shield.none { color: #94a3b8; border-color: #334155; }
+      .stat-bar {
+        width: 44px;
+        height: 6px;
+        background: #1e293b;
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      #hud-hp-fill,
+      #hud-shield-fill {
+        display: block;
+        height: 100%;
+        width: 0%;
+        transition: width 0.15s ease;
+      }
+      #hud-hp-fill { background: #22c55e; }
+      #hud-hp-fill.low { background: #ef4444; }
+      #hud-shield-fill { background: #38bdf8; }
       .pill.carried { color: #facc15; }
       .pill.allies { color: #22d3ee; }
       .pill.danger {
@@ -268,6 +296,14 @@
         </span>
       </div>
       <div class="hud-group">
+        <span class="pill hp" id="hud-hp-pill">
+          <span id="hud-hp">HP 100/100</span>
+          <span class="stat-bar"><span id="hud-hp-fill"></span></span>
+        </span>
+        <span class="pill shield none" id="hud-shield-pill">
+          <span id="hud-shield">SHD 없음 (0/0)</span>
+          <span class="stat-bar"><span id="hud-shield-fill"></span></span>
+        </span>
         <span class="pill carried" id="hud-carried">BAG 0/3 ($0)</span>
         <span class="pill" id="hud-rocks">ROCK 0/3</span>
         <span class="pill allies" id="hud-allies">ALLY 2/2</span>
@@ -309,6 +345,6 @@
       </div>
     </div>
 
-    <script type="module" src="./main.js?v=6"></script>
+    <script type="module" src="./main.js?v=7"></script>
   </body>
 </html>
